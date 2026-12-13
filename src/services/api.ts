@@ -1,0 +1,55 @@
+const API_BASE = import.meta.env.VITE_API_URL || '/api'
+
+async function request<T>(path: string, options: RequestInit = {}, token?: string): Promise<T> {
+  const response = await fetch(`${API_BASE}${path}`, {
+    ...options,
+    headers: { 'content-type': 'application/json', ...(token ? { authorization: `Bearer ${token}` } : {}), ...options.headers },
+  })
+  const body = await response.json().catch(() => ({}))
+  if (!response.ok) throw new Error(body.error || 'The service is temporarily unavailable.')
+  return body as T
+}
+
+export type User = { id: string; name: string; email: string }
+export type AuthSession = { token: string; user: User; mode?: string }
+export type ActionResponse = { id: string; status: string }
+export type DashboardSummary = { revenue: number; orders: number; customers: number; averageOrderValue: number; change: number }
+export type AiResponse = { intent: string; summary: string; insights: Array<{ title: string; detail: string; type: string }>; recommendations: string[]; proposed_actions: Array<{ name: string; reason: string; expected_effect: string; requires_approval: boolean }>; requires_approval: boolean; demo_mode: boolean }
+
+export function enterDemoMode() {
+  return request<AuthSession>('/demo/enter', { method: 'POST', body: '{}' })
+}
+
+export function login(email: string, password: string) {
+  return request<AuthSession>('/auth/login', { method: 'POST', body: JSON.stringify({ email, password }) })
+}
+
+export function register(name: string, email: string, password: string) {
+  return request<AuthSession>('/auth/register', { method: 'POST', body: JSON.stringify({ name, email, password }) })
+}
+
+export function createRecoveryAction(token: string) {
+  return request<ActionResponse>('/actions', {
+    method: 'POST',
+    body: JSON.stringify({ name: 'Create promotional campaign draft', reason: 'Re-engage 42 customers who have not purchased recently.', expectedEffect: 'Increase repeat visits and recover weekly revenue.', payload: { targetCount: 42, simulated: true } }),
+  }, token)
+}
+
+export function getDashboardSummary(token: string) {
+  return request<{ summary: DashboardSummary }>('/dashboard/summary', {}, token)
+}
+
+export function askAssistant(token: string, message: string) {
+  return request<{ conversationId: string; response: AiResponse }>('/ai/chat', {
+    method: 'POST',
+    body: JSON.stringify({ message }),
+  }, token)
+}
+
+export function approveAction(token: string, actionId: string) {
+  return request<ActionResponse>(`/actions/${actionId}/approve`, { method: 'POST' }, token)
+}
+
+export function executeAction(token: string, actionId: string) {
+  return request<ActionResponse>(`/actions/${actionId}/execute`, { method: 'POST' }, token)
+}

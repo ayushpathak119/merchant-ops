@@ -1,0 +1,506 @@
+import { useEffect, useState } from 'react'
+import {
+  AlertCircle, BarChart3, Bell, Boxes, Check, ChevronDown, ChevronRight, CircleHelp,
+  ClipboardList, Clock3, Download, FileBarChart, FileText, Filter, LayoutDashboard,
+  Menu, Moon, Package, Plus, Search, Settings, ShieldCheck,
+  Sparkles, Sun, Truck, UserRound, Users, Wallet, X, ArrowDownRight, ArrowUpRight,
+} from 'lucide-react'
+import './App.css'
+import { approveAction, askAssistant, createRecoveryAction, enterDemoMode, executeAction, getDashboardSummary, login, register, type AuthSession, type DashboardSummary } from './services/api'
+import { exportInventoryCSV, exportOrdersCSV, exportPaymentsCSV } from './utils/export'
+
+type View = 'overview' | 'orders' | 'inventory' | 'customers' | 'payments' | 'ai' | 'tasks' | 'analytics' | 'reports' | 'settings'
+type Icon = typeof LayoutDashboard
+
+const navGroups = [
+  { label: 'Workspace', items: [{ label: 'Overview', icon: LayoutDashboard, view: 'overview' as View }, { label: 'Orders', icon: ClipboardList, view: 'orders' as View }, { label: 'Inventory', icon: Boxes, view: 'inventory' as View }, { label: 'Customers', icon: Users, view: 'customers' as View }, { label: 'Payments', icon: Wallet, view: 'payments' as View }] },
+  { label: 'Operations', items: [{ label: 'AI Operations', icon: Sparkles, view: 'ai' as View, badge: '3' }, { label: 'Tasks', icon: ClipboardList, view: 'tasks' as View }, { label: 'Analytics', icon: BarChart3, view: 'analytics' as View }, { label: 'Reports', icon: FileBarChart, view: 'reports' as View }] },
+]
+const orders = [
+  { id: '#ORD-48291', customer: 'Aarav Shah', items: 'Wireless Keyboard + 1', amount: '₹4,899', payment: 'Paid', fulfillment: 'Packed', status: 'Processing', date: 'Today, 10:42 AM' },
+  { id: '#ORD-48290', customer: 'Meera Iyer', items: 'AirBeat Pro Earbuds', amount: '₹2,499', payment: 'Paid', fulfillment: 'In transit', status: 'Shipped', date: 'Today, 10:18 AM' },
+  { id: '#ORD-48289', customer: 'Rohan Mehta', items: 'VoltCharge 65W + 2', amount: '₹3,798', payment: 'Failed', fulfillment: '—', status: 'Payment issue', date: 'Today, 09:54 AM' },
+  { id: '#ORD-48288', customer: 'Ananya Bose', items: 'SmartFit Band 2', amount: '₹2,299', payment: 'Paid', fulfillment: 'Delivered', status: 'Delivered', date: 'Today, 09:21 AM' },
+  { id: '#ORD-48287', customer: 'Kabir Nair', items: 'MagSafe Flex Stand', amount: '₹899', payment: 'Paid', fulfillment: 'Awaiting pickup', status: 'Delayed', date: 'Yesterday, 06:44 PM' },
+  { id: '#ORD-48286', customer: 'Sara Kapoor', items: 'SoundPod Mini + 1', amount: '₹2,198', payment: 'Paid', fulfillment: 'In transit', status: 'Shipped', date: 'Yesterday, 05:32 PM' },
+]
+const inventory = [
+  { product: 'Wireless Keyboard', sku: 'KB-1024', stock: '18 units', velocity: '24/day', status: 'Low stock', action: 'Restock within 24 hours', tone: 'warning' },
+  { product: 'AirBeat Pro Earbuds', sku: 'AB-2008', stock: '42 units', velocity: '19/day', status: 'Healthy', action: 'Monitor velocity', tone: 'success' },
+  { product: 'VoltCharge 65W', sku: 'VC-6501', stock: '6 units', velocity: '16/day', status: 'Critical', action: 'Create urgent restock', tone: 'danger' },
+  { product: 'SmartFit Band 2', sku: 'SF-4410', stock: '86 units', velocity: '8/day', status: 'Healthy', action: 'No action needed', tone: 'success' },
+  { product: 'MagSafe Flex Stand', sku: 'MS-1102', stock: '0 units', velocity: '5/day', status: 'Out of stock', action: 'Review supplier lead time', tone: 'danger' },
+]
+const customers = [
+  { name: 'Aarav Shah', initials: 'AS', orders: 18, spend: '₹48,290', last: 'Today, 10:42 AM', status: 'High value', issues: 0 },
+  { name: 'Meera Iyer', initials: 'MI', orders: 7, spend: '₹19,650', last: 'Today, 10:18 AM', status: 'Returning', issues: 1 },
+  { name: 'Rohan Mehta', initials: 'RM', orders: 3, spend: '₹8,490', last: 'Today, 09:54 AM', status: 'Needs attention', issues: 1 },
+  { name: 'Ananya Bose', initials: 'AB', orders: 11, spend: '₹27,340', last: 'Today, 09:21 AM', status: 'Returning', issues: 0 },
+  { name: 'Kabir Nair', initials: 'KN', orders: 2, spend: '₹3,280', last: 'Yesterday, 06:44 PM', status: 'New', issues: 0 },
+]
+const tasks = [
+  { task: 'Resolve delayed orders', priority: 'High', assigned: 'Operations', status: 'In progress', due: 'Today' },
+  { task: 'Restock wireless keyboards', priority: 'Medium', assigned: 'Inventory', status: 'Pending', due: 'Tomorrow' },
+  { task: 'Review failed payments', priority: 'High', assigned: 'Finance', status: 'Pending', due: 'Today' },
+  { task: 'Confirm supplier delivery window', priority: 'Low', assigned: 'Rahul', status: 'Completed', due: 'Yesterday' },
+]
+
+function LoginPage({ onAuthenticated }: { onAuthenticated: (session: AuthSession) => void }) {
+  const [mode, setMode] = useState<'login' | 'register'>('login')
+  const [name, setName] = useState('')
+  const [email, setEmail] = useState('')
+  const [password, setPassword] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const submit = async (event: React.FormEvent) => {
+    event.preventDefault()
+    setError('')
+    setBusy(true)
+    try {
+      const session = mode === 'login' ? await login(email, password) : await register(name, email, password)
+      onAuthenticated(session)
+    } catch (requestError) { setError(requestError instanceof Error ? requestError.message : 'Unable to authenticate.') } finally { setBusy(false) }
+  }
+  const demo = async () => {
+    setError('')
+    setBusy(true)
+    try { onAuthenticated(await enterDemoMode()) } catch (requestError) { setError(requestError instanceof Error ? requestError.message : 'Demo mode is unavailable.') } finally { setBusy(false) }
+  }
+  return <main className="auth-shell"><section className="auth-visual"><div className="auth-brand"><span className="logo-mark"><Boxes size={17} /></span><span>MerchantPay <b>Business</b></span></div><div className="auth-visual-copy"><span className="eyebrow">PAYMENTS, OPERATIONS, GROWTH</span><h1>Everything your business needs to move money forward.</h1><p>Track collections, settlements, orders, and customers from one calm workspace.</p><div className="auth-proof"><span><Check size={14} /> Secure merchant access</span><span><Check size={14} /> Live business insights</span></div></div></section><section className="auth-panel"><div className="auth-card"><div className="auth-card-header"><span className="auth-kicker">WELCOME BACK</span><h2>{mode === 'login' ? 'Sign in to your business' : 'Create your business account'}</h2><p>{mode === 'login' ? 'Use your merchant credentials to continue.' : 'Set up a workspace for your team in a minute.'}</p></div><form onSubmit={submit}>{mode === 'register' && <label>Full name<input value={name} onChange={(event) => setName(event.target.value)} placeholder="Rahul Kapoor" required minLength={2} /></label>}<label>Email address<input type="email" value={email} onChange={(event) => setEmail(event.target.value)} placeholder="you@business.com" required /></label><label>Password<input type="password" value={password} onChange={(event) => setPassword(event.target.value)} placeholder="Minimum 8 characters" required minLength={mode === 'register' ? 8 : undefined} /></label>{error && <div className="auth-error" role="alert">{error}</div>}<button className="button primary auth-submit" type="submit" disabled={busy}>{busy ? 'Connecting...' : mode === 'login' ? 'Sign in' : 'Create account'}</button></form><div className="auth-divider"><span>or</span></div><button className="demo-button" onClick={demo} disabled={busy}><Sparkles size={15} /> Enter Demo Mode</button><p className="auth-switch">{mode === 'login' ? 'New to MerchantPay?' : 'Already have an account?'} <button onClick={() => { setMode(mode === 'login' ? 'register' : 'login'); setError('') }}>{mode === 'login' ? 'Create an account' : 'Sign in'}</button></p></div></section></main>
+}
+
+function App() {
+  const [view, setView] = useState<View>('overview')
+  const [session, setSession] = useState<AuthSession | null>(() => {
+    try { return JSON.parse(localStorage.getItem('merchantpay.session') || 'null') as AuthSession | null } catch { return null }
+  })
+  const [theme, setTheme] = useState<'light' | 'dark'>(() => {
+    try {
+      const saved = localStorage.getItem('merchantops.theme')
+      if (saved === 'dark' || saved === 'light') return saved
+      return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
+    } catch {
+      return 'light'
+    }
+  })
+  const [summary, setSummary] = useState<DashboardSummary | null>(null)
+  const [mobileNav, setMobileNav] = useState(false)
+  const [search, setSearch] = useState('')
+  const [selectedOrder, setSelectedOrder] = useState<typeof orders[number] | null>(null)
+  const [selectedCustomer, setSelectedCustomer] = useState<typeof customers[number] | null>(null)
+  const [showTaskModal, setShowTaskModal] = useState(false)
+  const [toast, setToast] = useState('')
+
+  const notify = (message: string) => { setToast(message); window.setTimeout(() => setToast(''), 2600) }
+  const navigate = (next: View) => { setView(next); setMobileNav(false) }
+
+  useEffect(() => {
+    try { localStorage.setItem('merchantops.theme', theme) } catch {}
+    if (theme === 'dark') {
+      document.documentElement.classList.add('dark-mode')
+    } else {
+      document.documentElement.classList.remove('dark-mode')
+    }
+  }, [theme])
+
+  const toggleTheme = () => {
+    setTheme((prev) => {
+      const next = prev === 'light' ? 'dark' : 'light'
+      notify(`Switched to ${next} mode.`)
+      return next
+    })
+  }
+
+  const token = session?.token || ''
+  const signIn = (nextSession: AuthSession) => { setSession(nextSession); localStorage.setItem('merchantpay.session', JSON.stringify(nextSession)) }
+  const saveProfileName = (name: string) => { if (!session) return; const nextSession = { ...session, user: { ...session.user, name } }; setSession(nextSession); localStorage.setItem('merchantpay.session', JSON.stringify(nextSession)); notify('Your profile name was updated.') }
+  const signOut = () => { setSession(null); setSummary(null); localStorage.removeItem('merchantpay.session') }
+
+  useEffect(() => {
+    if (!session) return
+    let active = true
+    getDashboardSummary(session.token)
+      .then((dashboard) => {
+        if (active && dashboard) setSummary(dashboard.summary)
+      })
+      .catch(() => { if (active) { signOut(); notify('Your session has expired. Please sign in again.') } })
+    return () => { active = false }
+  }, [session])
+
+  if (!session) return <LoginPage onAuthenticated={signIn} />
+
+  return <div className="product-shell">
+    <aside className={`sidebar ${mobileNav ? 'open' : ''}`}>
+      <div className="product-logo"><span className="logo-mark"><Boxes size={16} /></span><span>MerchantPay <b>Business</b></span></div>
+      <div className="merchant-switcher"><span className="merchant-avatar">{session.user.name.split(' ').map((part) => part[0]).join('').slice(0, 2).toUpperCase()}</span><span><strong>{session.user.name}</strong><small>{session.user.email}{session.mode === 'demo' ? ' | Demo mode' : ''}</small></span><ChevronDown size={14} /></div>
+      {navGroups.map((group) => <div className="nav-group" key={group.label}><p>{group.label}</p>{group.items.map(({ label, icon: NavIcon, view: target, badge }) => <button key={target} className={`nav-link ${view === target ? 'active' : ''}`} onClick={() => navigate(target)}><NavIcon size={17} /><span>{label}</span>{badge && <em>{badge}</em>}</button>)}</div>)}
+      <div className="sidebar-bottom"><button className={`nav-link ${view === 'settings' ? 'active' : ''}`} onClick={() => navigate('settings')}><Settings size={17} /><span>Settings</span></button><button className="nav-link" onClick={() => notify('Help center is opening soon.')}><CircleHelp size={17} /><span>Help center</span></button><div className="profile-row"><span className="profile-avatar">{session.user.name.split(' ').map((part) => part[0]).join('').slice(0, 2).toUpperCase()}</span><span><strong>{session.user.name}</strong><small>{session.mode === 'demo' ? 'Demo account' : 'Administrator'}</small></span><button className="logout-button" onClick={signOut} aria-label="Sign out" title="Sign out"><span>Log out</span></button></div></div>
+    </aside>
+    <main className="main-area">
+      <header className="topbar">
+        <button className="mobile-toggle" onClick={() => setMobileNav(!mobileNav)}><Menu size={20} /></button>
+        <div className="top-search"><Search size={16} /><input value={search} onChange={(event) => setSearch(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter' && search.trim()) { navigate('orders'); notify(`Searching orders for “${search.trim()}”.`) } }} placeholder="Search orders, customers, products..." /></div>
+        <div className="top-actions">
+          <span className="settlement-pill"><span /> Settlements on track</span>
+          <button className="date-button">Sep 21, 2026 <ChevronDown size={14} /></button>
+          <button className="top-icon" onClick={toggleTheme} aria-label={`Switch to ${theme === 'light' ? 'dark' : 'light'} mode`} title={`Switch to ${theme === 'light' ? 'dark' : 'light'} mode`}>{theme === 'light' ? <Moon size={18} /> : <Sun size={18} />}</button>
+          <button className="top-icon" onClick={() => notify('You have 3 operational alerts.')}><Bell size={18} /><i /></button>
+          <button className="top-icon" onClick={() => notify('Help center is opening soon.')}><CircleHelp size={18} /></button>
+          <span className="top-profile" title={session.user.name}>{session.user.name.split(' ').map((part) => part[0]).join('').slice(0, 2).toUpperCase()}</span>
+        </div>
+      </header>
+      <div className="content-area">
+        {view === 'overview' && <Overview summary={summary} onNavigate={navigate} onCreateTask={() => setShowTaskModal(true)} onNotify={notify} />}
+        {view === 'orders' && <OrdersPage search={search} onSearch={setSearch} onSelect={setSelectedOrder} onNotify={notify} />}
+        {view === 'inventory' && <InventoryPage onCreateTask={() => setShowTaskModal(true)} onNotify={notify} />}
+        {view === 'customers' && <CustomersPage onSelect={setSelectedCustomer} />}
+        {view === 'payments' && <PaymentsPage onNavigate={navigate} onNotify={notify} />}
+        {view === 'ai' && <ConnectedAssistant token={token} onNavigate={navigate} onCreateTask={() => setShowTaskModal(true)} onNotify={notify} />}
+        {view === 'tasks' && <TasksPage onCreate={() => setShowTaskModal(true)} onNotify={notify} />}
+        {view === 'analytics' && <AnalyticsPage />}
+        {view === 'reports' && <ReportsPage onNotify={notify} />}
+        {view === 'settings' && <SettingsPage theme={theme} session={session} onToggleTheme={toggleTheme} onNotify={notify} onSaveName={saveProfileName} onSignOut={signOut} />}
+        <AppFooter />
+      </div>
+    </main>
+    {selectedOrder && <OrderDrawer order={selectedOrder} onClose={() => setSelectedOrder(null)} onNotify={notify} />}
+    {selectedCustomer && <CustomerDrawer customer={selectedCustomer} onClose={() => setSelectedCustomer(null)} />}
+    {showTaskModal && <TaskModal onClose={() => setShowTaskModal(false)} onCreate={() => { setShowTaskModal(false); notify('Task created and assigned to Operations.') }} />}
+    {toast && <div className="toast"><Check size={16} /> {toast}</div>}
+  </div>
+}
+
+function PageHeader({ eyebrow, title, subtitle, action, onAction }: { eyebrow?: string; title: string; subtitle: string; action?: string; onAction?: () => void }) { return <div className="page-header"><div>{eyebrow && <div className="eyebrow">{eyebrow}</div>}<h1>{title}</h1><p>{subtitle}</p></div>{action && <button className="button primary" onClick={onAction}><Plus size={16} /> {action}</button>}</div> }
+function Metric({ label, value, change, detail, icon: MetricIcon, tone = 'blue', onClick, selected }: { label: string; value: string; change?: string; detail?: string; icon: Icon; tone?: string; onClick?: () => void; selected?: boolean }) {
+  return (
+    <div className={`metric ${onClick ? 'interactive-metric' : ''} ${selected ? 'selected' : ''}`} onClick={onClick}>
+      <div className={`metric-icon ${tone}`}><MetricIcon size={17} /></div>
+      <span>{label}</span>
+      <strong>{value}</strong>
+      {change && <em className={change.startsWith('-') ? 'negative' : ''}><ArrowUpRight size={13} /> {change}</em>}
+      {detail && <small>{detail}</small>}
+    </div>
+  )
+}
+function Status({ children, tone = 'neutral' }: { children: string; tone?: string }) { return <span className={`status-badge ${tone}`}>{children}</span> }
+function PanelTitle({ title, detail, action, onAction }: { title: string; detail?: string; action?: string; onAction?: () => void }) { return <div className="panel-title"><div><h2>{title}</h2>{detail && <span>{detail}</span>}</div>{action && <button onClick={onAction}>{action} <ChevronRight size={14} /></button>}</div> }
+
+function AppFooter() {
+  return (
+    <footer className="app-footer">
+      <div className="footer-left">
+        <span className="system-status-indicator"><i className="pulse-dot" /> System Online · 99.98% SLA</span>
+        <span className="footer-divider">|</span>
+        <span>Version 1.2.0</span>
+        <span className="footer-divider">|</span>
+        <span>Encrypted Session (AES-256)</span>
+      </div>
+      <div className="footer-right">
+        <span>MerchantOps AI © 2026. All rights reserved.</span>
+      </div>
+    </footer>
+  )
+}
+
+function Overview({ summary, onNavigate, onCreateTask, onNotify }: { summary: DashboardSummary | null; onNavigate: (view: View) => void; onCreateTask: () => void; onNotify: (message: string) => void }) { return <>
+  <PageHeader eyebrow="MONDAY, SEPTEMBER 21, 2026" title={`Good morning, ${session.user.name.split(' ')[0]}`} subtitle="Here's what needs your attention today." action="Create task" onAction={onCreateTask} />
+  <section className="payment-banner"><div className="payment-banner-icon"><Wallet size={19} /></div><div><span>Available for settlement</span><strong>₹1,26,840</strong></div><div className="payment-banner-meta"><span>Next settlement</span><b>Tomorrow, 10:00 AM</b></div><button onClick={() => onNavigate('payments')}>View settlements <ChevronRight size={14} /></button></section>
+  <section className="metric-grid"><Metric label="Today's revenue" value={`₹${(summary?.revenue ?? 284650).toLocaleString('en-IN')}`} change={`${summary?.change ?? 12.4}%`} detail="vs. previous period" icon={Wallet} tone="green" /><Metric label="Orders" value={(summary?.orders ?? 1284).toLocaleString('en-IN')} change="8.2%" detail="vs. previous period" icon={ClipboardList} /><Metric label="Customers" value={(summary?.customers ?? 18).toLocaleString('en-IN')} detail="active in this period" icon={Users} tone="amber" /><Metric label="Average order value" value={`₹${(summary?.averageOrderValue ?? 0).toLocaleString('en-IN')}`} detail="successful orders" icon={Wallet} tone="red" /></section>
+  <div className="overview-grid"><section className="panel chart-panel"><PanelTitle title="Revenue trend" detail="Last 30 days" action="View analytics" onAction={() => onNavigate('analytics')} /><div className="chart-legend"><strong>₹8,42,640</strong><span><ArrowUpRight size={13} /> 12.4%</span><small>compared to previous period</small></div><TrendChart /></section><section className="panel operations-panel"><PanelTitle title="Pending operations" detail="4 need attention" action="View tasks" onAction={() => onNavigate('tasks')} /><Operation icon={Truck} title="12 orders are delayed" detail="Customer impact: High" button="Review orders" onClick={() => onNavigate('orders')} tone="red" /><Operation icon={Wallet} title="3 payment failures" detail="Follow-up required today" button="Review payments" onClick={() => onNavigate('payments')} tone="amber" /><Operation icon={Boxes} title="5 products may run out" detail="Within the next 3 days" button="View inventory" onClick={() => onNavigate('inventory')} tone="blue" /></section></div>
+  <div className="overview-grid lower"><section className="panel"><PanelTitle title="Order volume" detail="Today by hour" action="View orders" onAction={() => onNavigate('orders')} /><Bars /></section><section className="panel"><PanelTitle title="Inventory alerts" detail="7 products" action="Manage inventory" onAction={() => onNavigate('inventory')} /><InventoryAlert product="VoltCharge 65W" stock="6 units left" detail="16 sold per day" tone="danger" /><InventoryAlert product="Wireless Keyboard" stock="18 units left" detail="24 sold per day" tone="warning" /><InventoryAlert product="MagSafe Flex Stand" stock="Out of stock" detail="5 sold per day" tone="danger" /></section></div>
+  <section className="ai-strip"><div className="ai-strip-icon"><Sparkles size={18} /></div><div><span>AI suggested</span><strong>Start with 12 delayed orders</strong><p>Prioritize 8 orders with the longest delay to reduce customer impact.</p></div><button className="button outline" onClick={() => onNotify('AI action review opened.')}>Review recommendation</button></section>
+</> }
+function ConnectedAssistant({ token, onNavigate, onCreateTask, onNotify }: { token: string; onNavigate: (view: View) => void; onCreateTask: () => void; onNotify: (message: string) => void }) {
+  const [response, setResponse] = useState<{ summary: string; recommendations: string[] } | null>(null)
+  const [working, setWorking] = useState(false)
+  const [completed, setCompleted] = useState(false)
+  const ask = async () => {
+    if (!token || working) return
+    setWorking(true)
+    try {
+      const result = await askAssistant(token, 'Which operational issues need attention today?')
+      setResponse(result.response)
+    } catch (error) { onNotify(error instanceof Error ? error.message : 'Assistant request failed.') } finally { setWorking(false) }
+  }
+  const runRecovery = async () => {
+    if (!token || working) return
+    setWorking(true)
+    try {
+      const action = await createRecoveryAction(token)
+      await approveAction(token, action.id)
+      await executeAction(token, action.id)
+      setCompleted(true)
+      onNotify('Recovery workflow approved and executed in Demo Mode.')
+    } catch (error) { onNotify(error instanceof Error ? error.message : 'Action workflow failed.') } finally { setWorking(false) }
+  }
+  if (!token) return <Assistant onNavigate={onNavigate} onCreateTask={onCreateTask} onNotify={onNotify} />
+  return <><PageHeader eyebrow="OPERATIONS / AI ASSISTANT" title="Operations Assistant" subtitle="Ask about your business or request an operational action." /><div className="assistant-layout"><section className="panel assistant-panel"><div className="assistant-header"><span className="assistant-symbol"><Sparkles size={18} /></span><div><strong>Operations Assistant</strong><small>{working ? 'Analyzing your business activity...' : 'Connected to your business activity'}</small></div><Status tone="success">Ready</Status></div><div className="assistant-body">{response ? <div className="assistant-response"><div className="response-label">Backend finding</div><h2>{response.summary}</h2><div className="response-block"><span>Recommendations</span>{response.recommendations.map((recommendation) => <strong key={recommendation}>{recommendation}</strong>)}</div><div className="assistant-actions"><button className="button primary" onClick={runRecovery} disabled={working || completed}>{completed ? 'Workflow executed' : 'Approve & execute'}</button><button className="button outline" onClick={() => onNavigate('orders')}>Review orders</button></div></div> : <div className="assistant-empty"><div className="assistant-empty-icon"><Sparkles size={20} /></div><h2>What would you like to understand?</h2><p>Use the operational context from orders, inventory, payments, and tasks.</p><div className="prompt-grid"><button onClick={ask}>Which orders need attention today?</button><button onClick={() => onNavigate('inventory')}>Which products should I restock?</button><button onClick={() => onNavigate('payments')}>Show today's failed payments.</button><button onClick={onCreateTask}>Create a task for delayed orders.</button></div></div>}</div><div className="assistant-input"><input placeholder="Ask about orders, inventory, payments..." onKeyDown={(event) => { if (event.key === 'Enter') ask() }} /><button className="button primary" onClick={ask} disabled={working}>{working ? 'Working...' : 'Ask assistant'}</button></div></section><aside className="assistant-aside"><div className="aside-label">RECENT ASSISTANT WORK</div><div className="recent-ai"><AiHistory title="Live backend analysis" time="Connected now" /><AiHistory title="Recovery workflow" time={completed ? 'Executed in Demo Mode' : 'Awaiting approval'} /></div><div className="guardrail"><ShieldCheck size={17} /><div><strong>Approval required</strong><p>Actions that change your business data always need your confirmation.</p></div></div></aside></div></>
+}
+function Operation({ icon: IconComponent, title, detail, button, onClick, tone }: { icon: Icon; title: string; detail: string; button: string; onClick: () => void; tone: string }) { return <div className="operation"><span className={`operation-icon ${tone}`}><IconComponent size={16} /></span><div><strong>{title}</strong><small>{detail}</small></div><button onClick={onClick}>{button}</button></div> }
+function InventoryAlert({ product, stock, detail, tone }: { product: string; stock: string; detail: string; tone: string }) { return <div className="inventory-alert"><span className={`stock-dot ${tone}`} /><div><strong>{product}</strong><small>{stock} · {detail}</small></div><ChevronRight size={15} /></div> }
+function TrendChart() { return <div className="trend-chart"><div className="y-labels"><span>₹3L</span><span>₹2L</span><span>₹1L</span><span>₹0</span></div><div className="chart-lines"><i /><i /><i /><i /><svg viewBox="0 0 640 190" preserveAspectRatio="none"><path d="M0 148 C30 143 44 122 67 132 S105 115 128 124 S160 93 184 108 S218 88 241 98 S273 115 299 76 S329 100 354 72 S387 84 410 58 S443 74 467 49 S504 60 526 36 S563 50 592 26 S621 30 640 17" fill="none" stroke="#2262a3" strokeWidth="2.5" vectorEffect="non-scaling-stroke" /></svg><div className="chart-x"><span>Aug 23</span><span>Aug 30</span><span>Sep 06</span><span>Sep 13</span><span>Sep 20</span></div></div></div> }
+function Bars() { return <div className="bars"><div className="bar-y"><span>240</span><span>160</span><span>80</span><span>0</span></div><div className="bar-area">{[42, 55, 48, 70, 61, 76, 58, 88, 71, 93, 80, 66, 84, 100, 78, 91, 68, 85].map((height, index) => <i key={index} style={{ height: `${height}%` }} className={index > 14 ? 'today' : ''} />)}<div className="bar-x"><span>6 AM</span><span>10 AM</span><span>2 PM</span><span>6 PM</span><span>Now</span></div></div></div> }
+
+function OrdersPage({ search, onSearch, onSelect, onNotify }: { search: string; onSearch: (value: string) => void; onSelect: (order: typeof orders[number]) => void; onNotify: (message: string) => void }) {
+  const [statusFilter, setStatusFilter] = useState('All')
+  const statusOptions = ['All', 'Processing', 'Shipped', 'Delivered', 'Delayed', 'Payment issue']
+
+  const filtered = orders.filter((order) => {
+    const matchesSearch = `${order.id} ${order.customer} ${order.items} ${order.status} ${order.payment}`.toLowerCase().includes(search.toLowerCase())
+    const matchesStatus = statusFilter === 'All' || order.status.toLowerCase() === statusFilter.toLowerCase()
+    return matchesSearch && matchesStatus
+  })
+
+  const handleExport = () => {
+    exportOrdersCSV(filtered)
+    onNotify(`Exported ${filtered.length} order${filtered.length === 1 ? '' : 's'} as CSV.`)
+  }
+
+  return <>
+    <PageHeader eyebrow="OPERATIONS / ORDERS" title="Orders" subtitle="Track fulfillment, payments, and customer impact in one place." action="Export orders (CSV)" onAction={handleExport} />
+    <section className="metric-grid compact">
+      <Metric label="Total orders" value="1,284" change="8.2%" icon={ClipboardList} selected={statusFilter === 'All'} onClick={() => setStatusFilter('All')} />
+      <Metric label="Processing" value="146" detail="12 delayed (click to filter)" icon={Clock3} tone="amber" selected={statusFilter === 'Processing'} onClick={() => setStatusFilter(statusFilter === 'Processing' ? 'All' : 'Processing')} />
+      <Metric label="Shipped today" value="318" change="14.6%" detail="Click to filter" icon={Truck} tone="green" selected={statusFilter === 'Shipped'} onClick={() => setStatusFilter(statusFilter === 'Shipped' ? 'All' : 'Shipped')} />
+      <Metric label="Payment issues" value="3" detail="Click to filter" icon={AlertCircle} tone="red" selected={statusFilter === 'Payment issue'} onClick={() => setStatusFilter(statusFilter === 'Payment issue' ? 'All' : 'Payment issue')} />
+    </section>
+    <section className="panel table-panel">
+      <div className="table-toolbar">
+        <div className="table-search"><Search size={15} /><input value={search} onChange={(event) => onSearch(event.target.value)} placeholder="Search orders, customers, items..." /></div>
+        <div className="filter-pills">
+          {statusOptions.map((status) => (
+            <button key={status} className={`pill-button ${statusFilter === status ? 'active' : ''}`} onClick={() => setStatusFilter(status)}>{status}</button>
+          ))}
+        </div>
+        <button className="filter-button" onClick={handleExport}><Download size={15} /> Export CSV</button>
+      </div>
+      <div className="data-table order-table">
+        <div className="table-row table-head"><span>Order ID</span><span>Customer</span><span>Items</span><span>Amount</span><span>Payment</span><span>Fulfillment</span><span>Status</span><span /></div>
+        {filtered.length ? filtered.map((order) => (
+          <button className="table-row table-data" key={order.id} onClick={() => onSelect(order)}>
+            <span className="order-id">{order.id}<small>{order.date}</small></span>
+            <span>{order.customer}</span>
+            <span>{order.items}</span>
+            <span className="amount">{order.amount}</span>
+            <span><Status tone={order.payment === 'Failed' ? 'danger' : 'success'}>{order.payment}</Status></span>
+            <span>{order.fulfillment}</span>
+            <span><Status tone={order.status === 'Delayed' || order.status === 'Payment issue' ? 'warning' : order.status === 'Delivered' ? 'success' : 'info'}>{order.status}</Status></span>
+            <ChevronRight size={15} />
+          </button>
+        )) : <div style={{ padding: '32px', textAlign: 'center', color: 'var(--muted)', fontSize: '11px' }}>No orders match search criteria. <button style={{ marginLeft: '10px', background: 'transparent', border: 0, color: 'var(--blue)', fontWeight: 600 }} onClick={() => { onSearch(''); setStatusFilter('All') }}>Reset filters</button></div>}
+      </div>
+    </section>
+  </>
+}
+
+function InventoryPage({ onCreateTask, onNotify }: { onCreateTask: () => void; onNotify: (message: string) => void }) {
+  const [search, setSearch] = useState('')
+  const [statusFilter, setStatusFilter] = useState('All')
+  const statusOptions = ['All', 'Healthy', 'Low stock', 'Critical', 'Out of stock']
+
+  const filtered = inventory.filter((item) => {
+    const matchesSearch = `${item.product} ${item.sku} ${item.action}`.toLowerCase().includes(search.toLowerCase())
+    const matchesStatus = statusFilter === 'All' || item.status.toLowerCase() === statusFilter.toLowerCase()
+    return matchesSearch && matchesStatus
+  })
+
+  const handleExport = () => {
+    exportInventoryCSV(filtered)
+    onNotify(`Exported ${filtered.length} inventory products as CSV.`)
+  }
+
+  return <>
+    <PageHeader eyebrow="OPERATIONS / INVENTORY" title="Inventory" subtitle="Know what is moving, what is stuck, and what needs replenishing." action="Export inventory" onAction={handleExport} />
+    <section className="metric-grid compact">
+      <Metric label="Total products" value="248" detail="Across 5 categories" icon={Package} selected={statusFilter === 'All'} onClick={() => setStatusFilter('All')} />
+      <Metric label="Low stock" value="18" detail="Click to filter" icon={AlertCircle} tone="amber" selected={statusFilter === 'Low stock'} onClick={() => setStatusFilter(statusFilter === 'Low stock' ? 'All' : 'Low stock')} />
+      <Metric label="Critical" value="6" detail="Urgent attention" icon={Boxes} tone="red" selected={statusFilter === 'Critical'} onClick={() => setStatusFilter(statusFilter === 'Critical' ? 'All' : 'Critical')} />
+      <Metric label="Out of stock" value="4" detail="2 fast-moving" icon={ArrowUpRight} tone="red" selected={statusFilter === 'Out of stock'} onClick={() => setStatusFilter(statusFilter === 'Out of stock' ? 'All' : 'Out of stock')} />
+    </section>
+    <div className="overview-grid inventory-grid">
+      <section className="panel"><PanelTitle title="Inventory trend" detail="Units sold vs. restocked" action="Last 30 days" /><TrendChart /></section>
+      <section className="panel stock-summary">
+        <PanelTitle title="Stock health" detail="248 products" />
+        <div className="stock-ring"><strong>82%</strong><span>Healthy stock</span></div>
+        <div className="stock-breakdown">
+          <span style={{ cursor: 'pointer' }} onClick={() => setStatusFilter('Healthy')}><i className="green-dot" /> Healthy <b>204</b></span>
+          <span style={{ cursor: 'pointer' }} onClick={() => setStatusFilter('Low stock')}><i className="amber-dot" /> Low stock <b>18</b></span>
+          <span style={{ cursor: 'pointer' }} onClick={() => setStatusFilter('Critical')}><i className="red-dot" /> Critical <b>26</b></span>
+        </div>
+      </section>
+    </div>
+    <section className="panel table-panel">
+      <div className="table-toolbar">
+        <div className="table-search"><Search size={15} /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search product or SKU..." /></div>
+        <div className="filter-pills">
+          {statusOptions.map((status) => (
+            <button key={status} className={`pill-button ${statusFilter === status ? 'active' : ''}`} onClick={() => setStatusFilter(status)}>{status}</button>
+          ))}
+        </div>
+        <button className="filter-button" onClick={handleExport}><Download size={15} /> Export CSV</button>
+        <button className="button primary" style={{ marginLeft: 'auto', padding: '6px 12px' }} onClick={onCreateTask}><Plus size={14} /> Create task</button>
+      </div>
+      <div className="data-table inventory-table">
+        <div className="table-row table-head"><span>Product</span><span>SKU</span><span>Stock</span><span>Sales velocity</span><span>Status</span><span>Recommended action</span></div>
+        {filtered.length ? filtered.map((item) => (
+          <div className="table-row table-data" key={item.sku}>
+            <span className="product-name"><span className="product-icon"><Package size={15} /></span>{item.product}</span>
+            <span className="muted">{item.sku}</span>
+            <span>{item.stock}</span>
+            <span>{item.velocity}</span>
+            <span><Status tone={item.tone}>{item.status}</Status></span>
+            <span className="recommended">{item.action}</span>
+          </div>
+        )) : <div style={{ padding: '32px', textAlign: 'center', color: 'var(--muted)', fontSize: '11px' }}>No inventory products matching filters. <button style={{ marginLeft: '10px', background: 'transparent', border: 0, color: 'var(--blue)', fontWeight: 600 }} onClick={() => { setSearch(''); setStatusFilter('All') }}>Reset</button></div>}
+      </div>
+    </section>
+  </>
+}
+
+function CustomersPage({ onSelect }: { onSelect: (customer: typeof customers[number]) => void }) { return <><PageHeader eyebrow="RELATIONSHIPS / CUSTOMERS" title="Customers" subtitle="Understand your best customers and follow up when it matters." action="Export customers" /><section className="metric-grid compact"><Metric label="Total customers" value="6,842" change="6.8%" icon={Users} /><Metric label="Returning" value="38%" detail="+4.2% this month" icon={ArrowUpRight} tone="green" /><Metric label="High value" value="284" detail="₹42.6L lifetime spend" icon={UserRound} tone="blue" /><Metric label="Support issues" value="18" detail="4 unresolved" icon={AlertCircle} tone="amber" /></section><section className="panel table-panel"><div className="table-toolbar"><div className="table-search"><Search size={15} /><input placeholder="Search customers" /></div><button className="filter-button"><Filter size={15} /> Segment <ChevronDown size={13} /></button></div><div className="data-table customer-table"><div className="table-row table-head"><span>Customer</span><span>Orders</span><span>Total spend</span><span>Last order</span><span>Status</span><span>Support</span><span /></div>{customers.map((customer) => <button className="table-row table-data" key={customer.name} onClick={() => onSelect(customer)}><span className="customer-name"><span className="customer-initials">{customer.initials}</span>{customer.name}</span><span>{customer.orders}</span><span className="amount">{customer.spend}</span><span>{customer.last}</span><span><Status tone={customer.status === 'Needs attention' ? 'warning' : customer.status === 'High value' ? 'info' : 'success'}>{customer.status}</Status></span><span>{customer.issues ? <Status tone="danger">{`${customer.issues} issue`}</Status> : '—'}</span><ChevronRight size={15} /></button>)}</div></section></> }
+
+function PaymentsPage({ onNavigate, onNotify }: { onNavigate: (view: View) => void; onNotify: (message: string) => void }) {
+  const handleExport = () => {
+    exportPaymentsCSV(orders)
+    onNotify(`Exported ${orders.length} transaction records to CSV.`)
+  }
+
+  return <>
+    <PageHeader eyebrow="FINANCE / PAYMENTS" title="Payments" subtitle="Monitor payment health and resolve failures before they become support issues." action="Export transactions" onAction={handleExport} />
+    <section className="metric-grid compact">
+      <Metric label="Today's payments" value="₹2,84,650" change="12.4%" icon={Wallet} tone="green" />
+      <Metric label="Successful" value="1,271" detail="98.9% success rate" icon={Check} tone="blue" />
+      <Metric label="Failed" value="13" detail="3 require follow-up" icon={AlertCircle} tone="red" />
+      <Metric label="Refunds" value="₹18,420" detail="8 transactions" icon={ArrowDownRight} tone="amber" />
+    </section>
+    <div className="payment-alert">
+      <span><AlertCircle size={18} /></span>
+      <div><strong>3 payment failures require follow-up</strong><p>Customers may retry their payment or need a direct support message.</p></div>
+      <button className="button outline" onClick={() => onNavigate('tasks')}>Create follow-up tasks</button>
+    </div>
+    <section className="panel table-panel">
+      <div className="table-toolbar">
+        <div><h2>Recent transactions</h2><span>Showing latest payment activity</span></div>
+        <button className="filter-button" onClick={handleExport}><Download size={15} /> Export CSV</button>
+      </div>
+      <div className="data-table payment-table">
+        <div className="table-row table-head"><span>Transaction ID</span><span>Customer</span><span>Amount</span><span>Method</span><span>Status</span><span>Date</span></div>
+        {orders.map((order, index) => (
+          <div className="table-row table-data" key={order.id}>
+            <span className="order-id">TXN-{48291 - index}<small>{order.id}</small></span>
+            <span>{order.customer}</span>
+            <span className="amount">{order.amount}</span>
+            <span>{index % 2 ? 'UPI' : 'Card ···· 4821'}</span>
+            <span><Status tone={order.payment === 'Failed' ? 'danger' : 'success'}>{order.payment}</Status></span>
+            <span>{order.date}</span>
+          </div>
+        ))}
+      </div>
+    </section>
+  </>
+}
+
+function Assistant({ onNavigate, onCreateTask, onNotify }: { onNavigate: (view: View) => void; onCreateTask: () => void; onNotify: (message: string) => void }) { const [response, setResponse] = useState(false); return <><PageHeader eyebrow="OPERATIONS / AI ASSISTANT" title="Operations Assistant" subtitle="Ask about your business or request an operational action." /><div className="assistant-layout"><section className="panel assistant-panel"><div className="assistant-header"><span className="assistant-symbol"><Sparkles size={18} /></span><div><strong>Operations Assistant</strong><small>Connected to your business activity</small></div><Status tone="success">Ready</Status></div><div className="assistant-body">{response ? <div className="assistant-response"><div className="response-label">Finding</div><h2>12 delayed orders</h2><p>Orders placed between September 17 and 19 are beyond their expected delivery window.</p><div className="response-block"><span>Impact</span><strong>Estimated customer impact: High</strong></div><div className="response-block"><span>Recommended action</span><strong>Prioritize 8 orders with the longest delay.</strong></div><div className="assistant-actions"><button className="button primary" onClick={() => onNavigate('orders')}>Review orders</button><button className="button outline" onClick={onCreateTask}>Create tasks</button></div></div> : <div className="assistant-empty"><div className="assistant-empty-icon"><Sparkles size={20} /></div><h2>What would you like to understand?</h2><p>Use the operational context from orders, inventory, payments, and tasks.</p><div className="prompt-grid"><button onClick={() => setResponse(true)}>Which orders need attention today?</button><button onClick={() => onNavigate('inventory')}>Which products should I restock?</button><button onClick={() => onNavigate('payments')}>Show today's failed payments.</button><button onClick={() => onCreateTask()}>Create a task for delayed orders.</button></div></div>}</div><div className="assistant-input"><input placeholder="Ask about orders, inventory, payments..." /><button className="button primary" onClick={() => { setResponse(true); onNotify('Assistant analyzed your operations.') }}>Ask assistant</button></div></section><aside className="assistant-aside"><div className="aside-label">RECENT ASSISTANT WORK</div><div className="recent-ai"><AiHistory title="Delayed order review" time="Today, 10:20 AM" /><AiHistory title="Restock recommendation" time="Yesterday, 4:42 PM" /><AiHistory title="Payment summary" time="Yesterday, 11:08 AM" /></div><div className="guardrail"><ShieldCheck size={17} /><div><strong>Approval required</strong><p>Actions that change your business data always need your confirmation.</p></div></div></aside></div></> }
+function AiHistory({ title, time }: { title: string; time: string }) { return <div className="ai-history"><span><Sparkles size={14} /></span><div><strong>{title}</strong><small>{time}</small></div><ChevronRight size={14} /></div> }
+
+function TasksPage({ onCreate, onNotify }: { onCreate: () => void; onNotify: (message: string) => void }) { return <><PageHeader eyebrow="OPERATIONS / TASKS" title="Tasks" subtitle="Keep the team focused on the work that moves the business forward." action="Create task" onAction={onCreate} /><div className="task-tabs"><button className="selected">All tasks <b>24</b></button><button>My tasks <b>8</b></button><button>Pending <b>14</b></button><button>Completed</button></div><section className="panel table-panel"><div className="table-toolbar"><div className="table-search"><Search size={15} /><input placeholder="Search tasks" /></div><button className="filter-button"><Filter size={15} /> Filter</button></div><div className="data-table task-table"><div className="table-row table-head"><span>Task</span><span>Priority</span><span>Assigned to</span><span>Status</span><span>Due</span><span>Action</span></div>{tasks.map((task) => <div className="table-row table-data" key={task.task}><span className="task-name"><span className={`task-check ${task.status === 'Completed' ? 'done' : ''}`}>{task.status === 'Completed' && <Check size={11} />}</span>{task.task}</span><span><Status tone={task.priority === 'High' ? 'danger' : task.priority === 'Medium' ? 'warning' : 'neutral'}>{task.priority}</Status></span><span>{task.assigned}</span><span><Status tone={task.status === 'Completed' ? 'success' : task.status === 'In progress' ? 'info' : 'neutral'}>{task.status}</Status></span><span>{task.due}</span><button className="row-action" onClick={() => onNotify('Task details opened.')}>View <ChevronRight size={13} /></button></div>)}</div></section></> }
+
+function AnalyticsPage() { return <><PageHeader eyebrow="INSIGHTS / ANALYTICS" title="Analytics" subtitle="Track the metrics that show where your business is heading." /><div className="periods"><button>7 days</button><button className="selected">30 days</button><button>90 days</button><button>Custom</button></div><section className="metric-grid compact"><Metric label="Revenue" value="₹8,42,640" change="12.4%" icon={Wallet} tone="green" /><Metric label="Orders" value="4,982" change="8.2%" icon={ClipboardList} /><Metric label="Average order value" value="₹1,693" change="3.1%" icon={ArrowUpRight} tone="blue" /><Metric label="Payment success" value="98.9%" change="1.4%" icon={Check} tone="green" /></section><div className="overview-grid"><section className="panel chart-panel"><PanelTitle title="Revenue" detail="30 day trend" action="Export" /><div className="chart-legend"><strong>₹8,42,640</strong><span><ArrowUpRight size={13} /> 12.4%</span></div><TrendChart /></section><section className="panel"><PanelTitle title="Business mix" detail="Revenue by category" /><CategoryBar label="Audio" value="32%" width="82%" tone="blue" /><CategoryBar label="Mobile accessories" value="26%" width="67%" tone="green" /><CategoryBar label="Smart devices" value="21%" width="55%" tone="amber" /><CategoryBar label="Wearables" value="14%" width="39%" tone="purple" /><CategoryBar label="Chargers" value="7%" width="23%" tone="red" /></section></div></> }
+function CategoryBar({ label, value, width, tone }: { label: string; value: string; width: string; tone: string }) { return <div className="category-bar"><div><span>{label}</span><b>{value}</b></div><i className={tone} style={{ width }} /></div> }
+function ReportsPage({ onNotify }: { onNotify: (message: string) => void }) {
+  const handleDownload = (title: string) => {
+    if (title.includes('Inventory')) {
+      exportInventoryCSV(inventory)
+    } else if (title.includes('Payment')) {
+      exportPaymentsCSV(orders)
+    } else {
+      exportOrdersCSV(orders)
+    }
+    onNotify(`${title} downloaded as CSV successfully.`)
+  }
+
+  return <>
+    <PageHeader eyebrow="KNOWLEDGE / REPORTS" title="Reports" subtitle="Decision-ready summaries for your daily operations." />
+    <div className="report-grid">
+      {[
+        ['Daily Operations Report', 'Revenue, orders, fulfillment, and pending issues', 'Today'],
+        ['Inventory Report', 'Stock health, velocity, and restock recommendations', 'Sep 20, 2026'],
+        ['Payment Report', 'Success rate, failures, and refunds', 'Sep 20, 2026'],
+        ['Customer Report', 'Retention, high-value customers, and support issues', 'Sep 18, 2026'],
+      ].map(([title, description, date]) => (
+        <div className="report-card" key={title}>
+          <span className="report-card-icon"><FileText size={18} /></span>
+          <h2>{title}</h2>
+          <p>{description}</p>
+          <small>Last generated {date}</small>
+          <div>
+            <button onClick={() => onNotify(`${title} opened.`)}>View</button>
+            <button onClick={() => handleDownload(title)}><Download size={14} /> Download CSV</button>
+            <button onClick={() => onNotify(`${title} schedule updated.`)}>Schedule</button>
+          </div>
+        </div>
+      ))}
+    </div>
+  </>
+}
+
+function SettingsPage({ theme, session, onToggleTheme, onNotify, onSaveName, onSignOut }: { theme: 'light' | 'dark'; session: AuthSession; onToggleTheme: () => void; onNotify: (message: string) => void; onSaveName: (name: string) => void; onSignOut: () => void }) {
+  const [name, setName] = useState(session.user.name)
+  return <>
+    <PageHeader eyebrow="WORKSPACE / SETTINGS" title="Settings" subtitle="Manage your business workspace, team, and operational preferences." />
+    <div className="settings-layout">
+      <nav className="settings-nav">
+        <button className="selected">Business profile</button>
+        <button onClick={() => onNotify('Team members configuration synced.')}>Team members</button>
+        <button onClick={() => onNotify('Roles and permissions synced.')}>Roles & permissions</button>
+        <button onClick={() => onNotify('Notifications preferences updated.')}>Notifications</button>
+        <button onClick={() => onNotify('Integrations active.')}>Integrations</button>
+        <button onClick={() => onNotify('AI preferences updated.')}>AI preferences</button>
+        <button onClick={() => onNotify('Billing details loaded.')}>Billing</button>
+      </nav>
+      <section className="panel settings-form">
+        <h2>Account profile & preferences</h2>
+        <p>Update your name and interface appearance.</p>
+        <label>Your name<input value={name} onChange={(event) => setName(event.target.value)} required minLength={2} /></label>
+        <label>Email address<input value={session.user.email} readOnly /></label>
+        <button className="button primary" onClick={() => { const cleanName = name.trim(); if (cleanName.length < 2) { onNotify('Enter a name with at least 2 characters.'); return } setName(cleanName); onSaveName(cleanName) }}>Save profile</button>
+        <button className="button outline" style={{ marginTop: '10px' }} onClick={onSignOut}>Log out</button>
+        <label>Theme preference
+          <div style={{ display: 'flex', gap: '10px', marginTop: '8px' }}>
+            <button
+              type="button"
+              className={`button ${theme === 'light' ? 'primary' : 'outline'}`}
+              onClick={() => { if (theme !== 'light') onToggleTheme() }}
+            >
+              <Sun size={15} /> Light Theme
+            </button>
+            <button
+              type="button"
+              className={`button ${theme === 'dark' ? 'primary' : 'outline'}`}
+              onClick={() => { if (theme !== 'dark') onToggleTheme() }}
+            >
+              <Moon size={15} /> Dark Theme
+            </button>
+          </div>
+        </label>
+        <label>Business name<input defaultValue="Sharma Electronics" readOnly /></label>
+        <label>Business category
+          <select defaultValue="Retail">
+            <option>Retail</option>
+            <option>Electronics</option>
+            <option>Consumer Goods</option>
+          </select>
+        </label>
+        <label>Business email<input defaultValue="operations@sharmaelectronics.in" readOnly /></label>
+        <button className="button primary" onClick={() => onNotify('Business profile saved.')}>Save changes</button>
+      </section>
+    </div>
+  </>
+}
+
+function OrderDrawer({ order, onClose, onNotify }: { order: typeof orders[number]; onClose: () => void; onNotify: (message: string) => void }) { return <div className="drawer-backdrop" onClick={onClose}><aside className="drawer" onClick={(event) => event.stopPropagation()}><div className="drawer-header"><div><span className="eyebrow">ORDER DETAILS</span><h2>{order.id}</h2></div><button onClick={onClose}><X size={19} /></button></div><div className="drawer-status"><Status tone="warning">{order.status}</Status><span>Placed {order.date}</span></div><section className="drawer-section"><h3>Customer</h3><div className="drawer-person"><span className="customer-initials">{order.customer.split(' ').map((part) => part[0]).join('')}</span><div><strong>{order.customer}</strong><small>customer@example.com</small></div></div></section><section className="drawer-section"><h3>Order summary</h3><div className="detail-line"><span>{order.items}</span><strong>{order.amount}</strong></div><div className="detail-line"><span>Payment</span><Status tone={order.payment === 'Failed' ? 'danger' : 'success'}>{order.payment}</Status></div><div className="detail-line"><span>Fulfillment</span><span>{order.fulfillment}</span></div></section><section className="drawer-section"><h3>Order timeline</h3><Timeline title="Order placed" detail={order.date} done /><Timeline title="Payment confirmed" detail="Today, 10:43 AM" done={order.payment === 'Paid'} /><Timeline title="Packed by operations" detail="Awaiting action" done={order.fulfillment === 'Packed'} /><Timeline title="Out for delivery" detail="Upcoming" done={false} /></section><section className="drawer-recommendation"><span><Sparkles size={15} /> AI suggested</span><strong>Prioritize this order for fulfillment</strong><p>This order is approaching its expected delivery window. Assign it to the next pickup batch.</p><button className="button primary" onClick={() => onNotify('Fulfillment task created.')}>Create task</button></section></aside></div> }
+function Timeline({ title, detail, done }: { title: string; detail: string; done: boolean }) { return <div className="timeline-row"><span className={done ? 'timeline-dot done' : 'timeline-dot'}>{done && <Check size={10} />}</span><div><strong>{title}</strong><small>{detail}</small></div></div> }
+function CustomerDrawer({ customer, onClose }: { customer: typeof customers[number]; onClose: () => void }) { return <div className="drawer-backdrop" onClick={onClose}><aside className="drawer" onClick={(event) => event.stopPropagation()}><div className="drawer-header"><div><span className="eyebrow">CUSTOMER PROFILE</span><h2>{customer.name}</h2></div><button onClick={onClose}><X size={19} /></button></div><div className="customer-hero"><span className="customer-initials large">{customer.initials}</span><div><strong>{customer.status}</strong><small>customer@example.com</small></div></div><div className="customer-stats"><div><b>{customer.orders}</b><span>Orders</span></div><div><b>{customer.spend}</b><span>Total spend</span></div><div><b>{customer.issues}</b><span>Issues</span></div></div><section className="drawer-section"><h3>Recent activity</h3><Timeline title="Order placed" detail="Today, 10:42 AM · #ORD-48291" done /><Timeline title="Support conversation" detail="Yesterday · Payment question" done /><Timeline title="First purchase" detail="March 14, 2025" done /></section></aside></div> }
+function TaskModal({ onClose, onCreate }: { onClose: () => void; onCreate: () => void }) { return <div className="modal-backdrop" onClick={onClose}><div className="modal" onClick={(event) => event.stopPropagation()}><div className="modal-header"><div><span className="eyebrow">NEW TASK</span><h2>Create operational task</h2></div><button onClick={onClose}><X size={18} /></button></div><label>Task title<input defaultValue="Follow up on delayed orders" /></label><label>Assign to<select defaultValue="Operations"><option>Operations</option><option>Inventory</option><option>Finance</option><option>Rahul Kapoor</option></select></label><label>Priority<select defaultValue="High"><option>High</option><option>Medium</option><option>Low</option></select></label><label>Notes<textarea defaultValue="Prioritize the 8 orders with the longest delivery delay." /></label><div className="modal-actions"><button className="button outline" onClick={onClose}>Cancel</button><button className="button primary" onClick={onCreate}><Check size={15} /> Create task</button></div></div></div> }
+
+export default App

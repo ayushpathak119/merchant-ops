@@ -1,0 +1,73 @@
+@import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@600;700;800&display=swap');
+
+:root {
+  font-family: 'DM Sans', sans-serif;
+  color: #17232b;
+  background: #f4f7fb;
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+  --ink: #17232b;
+  --muted: #6d7a84;
+  --line: #dfe7f0;
+  --surface: #ffffff;
+  --surface-alt: #fbfcfd;
+  --surface-hover: #f0f3f6;
+  --blue: #1476d4;
+  --blue-soft: #e9f4ff;
+  --green: #168a62;
+  --green-soft: #e7f8f1;
+  --amber: #b77924;
+  --amber-soft: #fff6e7;
+  --red: #c94e4e;
+  --red-soft: #fff0ef;
+  --purple: #725aa6;
+  --purple-soft: #f2eefb;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  min-width: 320px;
+  background-color: var(--surface-alt);
+  color: var(--ink);
+  transition: background-color 0.2s ease, color 0.2s ease;
+}
+
+button, input, select, textarea {
+  font: inherit;
+}
+
+button {
+  cursor: pointer;
+}
+
+button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible {
+  outline: 2px solid #75a6d3;
+  outline-offset: 2px;
+}
+
+/* Dark mode variables and root overrides */
+.dark-mode {
+  --ink: #f1f5f9;
+  --muted: #94a3b8;
+  --line: #223249;
+  --surface: #131f33;
+  --surface-alt: #0b1120;
+  --surface-hover: #1a2a44;
+  --blue: #38bdf8;
+  --blue-soft: #0c2d48;
+  --green: #34d399;
+  --green-soft: #064e3b;
+  --amber: #fbbf24;
+  --amber-soft: #451a03;
+  --red: #f87171;
+  --red-soft: #4c0519;
+  --purple: #c084fc;
+  --purple-soft: #2e1065;
+  background: #0b1120;
+  color: #f1f5f9;
+}

@@ -6,7 +6,7 @@ import {
   Sparkles, Sun, Truck, UserRound, Users, Wallet, X, ArrowDownRight, ArrowUpRight,
 } from 'lucide-react'
 import './App.css'
-import { approveAction, askAssistant, createRecoveryAction, enterDemoMode, executeAction, getDashboardSummary, login, register, type AuthSession, type DashboardSummary } from './services/api'
+import { approveAction, askAssistant, createCustomer, createOrder, createRecoveryAction, enterDemoMode, executeAction, getActivity, getCustomers, getDashboardSummary, getOrders, login, register, type ActivityEvent, type AuthSession, type DashboardSummary } from './services/api'
 import { exportInventoryCSV, exportOrdersCSV, exportPaymentsCSV } from './utils/export'
 
 type View = 'overview' | 'orders' | 'inventory' | 'customers' | 'payments' | 'ai' | 'tasks' | 'analytics' | 'reports' | 'settings'
@@ -89,6 +89,9 @@ function App() {
   const [selectedOrder, setSelectedOrder] = useState<typeof orders[number] | null>(null)
   const [selectedCustomer, setSelectedCustomer] = useState<typeof customers[number] | null>(null)
   const [showTaskModal, setShowTaskModal] = useState(false)
+  const [showCustomerModal, setShowCustomerModal] = useState(false)
+  const [showOrderModal, setShowOrderModal] = useState(false)
+  const [dataRevision, setDataRevision] = useState(0)
   const [toast, setToast] = useState('')
 
   const notify = (message: string) => { setToast(message); window.setTimeout(() => setToast(''), 2600) }
@@ -150,22 +153,24 @@ function App() {
         </div>
       </header>
       <div className="content-area">
-        {view === 'overview' && <Overview summary={summary} onNavigate={navigate} onCreateTask={() => setShowTaskModal(true)} onNotify={notify} />}
-        {view === 'orders' && <OrdersPage search={search} onSearch={setSearch} onSelect={setSelectedOrder} onNotify={notify} />}
+        {view === 'overview' && <Overview userName={session.user.name} summary={summary} onNavigate={navigate} onCreateTask={() => setShowTaskModal(true)} onNotify={notify} />}
+        {view === 'orders' && <OrdersPage token={token} revision={dataRevision} search={search} onSearch={setSearch} onSelect={setSelectedOrder} onNotify={notify} onAddOrder={() => setShowOrderModal(true)} />}
         {view === 'inventory' && <InventoryPage onCreateTask={() => setShowTaskModal(true)} onNotify={notify} />}
-        {view === 'customers' && <CustomersPage onSelect={setSelectedCustomer} />}
+        {view === 'customers' && <CustomersPage token={token} revision={dataRevision} onSelect={setSelectedCustomer} onNotify={notify} onAddCustomer={() => setShowCustomerModal(true)} />}
         {view === 'payments' && <PaymentsPage onNavigate={navigate} onNotify={notify} />}
         {view === 'ai' && <ConnectedAssistant token={token} onNavigate={navigate} onCreateTask={() => setShowTaskModal(true)} onNotify={notify} />}
         {view === 'tasks' && <TasksPage onCreate={() => setShowTaskModal(true)} onNotify={notify} />}
         {view === 'analytics' && <AnalyticsPage />}
         {view === 'reports' && <ReportsPage onNotify={notify} />}
-        {view === 'settings' && <SettingsPage theme={theme} session={session} onToggleTheme={toggleTheme} onNotify={notify} onSaveName={saveProfileName} onSignOut={signOut} />}
+        {view === 'settings' && <SettingsPage token={token} theme={theme} session={session} onToggleTheme={toggleTheme} onNotify={notify} onSaveName={saveProfileName} onSignOut={signOut} />}
         <AppFooter />
       </div>
     </main>
     {selectedOrder && <OrderDrawer order={selectedOrder} onClose={() => setSelectedOrder(null)} onNotify={notify} />}
     {selectedCustomer && <CustomerDrawer customer={selectedCustomer} onClose={() => setSelectedCustomer(null)} />}
     {showTaskModal && <TaskModal onClose={() => setShowTaskModal(false)} onCreate={() => { setShowTaskModal(false); notify('Task created and assigned to Operations.') }} />}
+    {showCustomerModal && <CustomerModal token={token} onClose={() => setShowCustomerModal(false)} onCreated={() => { setShowCustomerModal(false); setDataRevision((value) => value + 1); notify('Customer added to your workspace.') }} />}
+    {showOrderModal && <OrderModal token={token} onClose={() => setShowOrderModal(false)} onCreated={() => { setShowOrderModal(false); setDataRevision((value) => value + 1); notify('Order added to your workspace.') }} />}
     {toast && <div className="toast"><Check size={16} /> {toast}</div>}
   </div>
 }
@@ -202,8 +207,8 @@ function AppFooter() {
   )
 }
 
-function Overview({ summary, onNavigate, onCreateTask, onNotify }: { summary: DashboardSummary | null; onNavigate: (view: View) => void; onCreateTask: () => void; onNotify: (message: string) => void }) { return <>
-  <PageHeader eyebrow="MONDAY, SEPTEMBER 21, 2026" title={`Good morning, ${session.user.name.split(' ')[0]}`} subtitle="Here's what needs your attention today." action="Create task" onAction={onCreateTask} />
+function Overview({ userName, summary, onNavigate, onCreateTask, onNotify }: { userName: string; summary: DashboardSummary | null; onNavigate: (view: View) => void; onCreateTask: () => void; onNotify: (message: string) => void }) { return <>
+  <PageHeader eyebrow="MONDAY, SEPTEMBER 21, 2026" title={`Good morning, ${userName.split(' ')[0]}`} subtitle="Here's what needs your attention today." action="Create task" onAction={onCreateTask} />
   <section className="payment-banner"><div className="payment-banner-icon"><Wallet size={19} /></div><div><span>Available for settlement</span><strong>₹1,26,840</strong></div><div className="payment-banner-meta"><span>Next settlement</span><b>Tomorrow, 10:00 AM</b></div><button onClick={() => onNavigate('payments')}>View settlements <ChevronRight size={14} /></button></section>
   <section className="metric-grid"><Metric label="Today's revenue" value={`₹${(summary?.revenue ?? 284650).toLocaleString('en-IN')}`} change={`${summary?.change ?? 12.4}%`} detail="vs. previous period" icon={Wallet} tone="green" /><Metric label="Orders" value={(summary?.orders ?? 1284).toLocaleString('en-IN')} change="8.2%" detail="vs. previous period" icon={ClipboardList} /><Metric label="Customers" value={(summary?.customers ?? 18).toLocaleString('en-IN')} detail="active in this period" icon={Users} tone="amber" /><Metric label="Average order value" value={`₹${(summary?.averageOrderValue ?? 0).toLocaleString('en-IN')}`} detail="successful orders" icon={Wallet} tone="red" /></section>
   <div className="overview-grid"><section className="panel chart-panel"><PanelTitle title="Revenue trend" detail="Last 30 days" action="View analytics" onAction={() => onNavigate('analytics')} /><div className="chart-legend"><strong>₹8,42,640</strong><span><ArrowUpRight size={13} /> 12.4%</span><small>compared to previous period</small></div><TrendChart /></section><section className="panel operations-panel"><PanelTitle title="Pending operations" detail="4 need attention" action="View tasks" onAction={() => onNavigate('tasks')} /><Operation icon={Truck} title="12 orders are delayed" detail="Customer impact: High" button="Review orders" onClick={() => onNavigate('orders')} tone="red" /><Operation icon={Wallet} title="3 payment failures" detail="Follow-up required today" button="Review payments" onClick={() => onNavigate('payments')} tone="amber" /><Operation icon={Boxes} title="5 products may run out" detail="Within the next 3 days" button="View inventory" onClick={() => onNavigate('inventory')} tone="blue" /></section></div>
@@ -241,11 +246,31 @@ function InventoryAlert({ product, stock, detail, tone }: { product: string; sto
 function TrendChart() { return <div className="trend-chart"><div className="y-labels"><span>₹3L</span><span>₹2L</span><span>₹1L</span><span>₹0</span></div><div className="chart-lines"><i /><i /><i /><i /><svg viewBox="0 0 640 190" preserveAspectRatio="none"><path d="M0 148 C30 143 44 122 67 132 S105 115 128 124 S160 93 184 108 S218 88 241 98 S273 115 299 76 S329 100 354 72 S387 84 410 58 S443 74 467 49 S504 60 526 36 S563 50 592 26 S621 30 640 17" fill="none" stroke="#2262a3" strokeWidth="2.5" vectorEffect="non-scaling-stroke" /></svg><div className="chart-x"><span>Aug 23</span><span>Aug 30</span><span>Sep 06</span><span>Sep 13</span><span>Sep 20</span></div></div></div> }
 function Bars() { return <div className="bars"><div className="bar-y"><span>240</span><span>160</span><span>80</span><span>0</span></div><div className="bar-area">{[42, 55, 48, 70, 61, 76, 58, 88, 71, 93, 80, 66, 84, 100, 78, 91, 68, 85].map((height, index) => <i key={index} style={{ height: `${height}%` }} className={index > 14 ? 'today' : ''} />)}<div className="bar-x"><span>6 AM</span><span>10 AM</span><span>2 PM</span><span>6 PM</span><span>Now</span></div></div></div> }
 
-function OrdersPage({ search, onSearch, onSelect, onNotify }: { search: string; onSearch: (value: string) => void; onSelect: (order: typeof orders[number]) => void; onNotify: (message: string) => void }) {
+function OrdersPage({ token, revision, search, onSearch, onSelect, onNotify, onAddOrder }: { token: string; revision: number; search: string; onSearch: (value: string) => void; onSelect: (order: typeof orders[number]) => void; onNotify: (message: string) => void; onAddOrder: () => void }) {
   const [statusFilter, setStatusFilter] = useState('All')
+  const [manualOrders, setManualOrders] = useState<Array<typeof orders[number]>>([])
   const statusOptions = ['All', 'Processing', 'Shipped', 'Delivered', 'Delayed', 'Payment issue']
 
-  const filtered = orders.filter((order) => {
+  useEffect(() => {
+    let active = true
+    getOrders(token).then(({ orders: records }) => {
+      if (!active) return
+      setManualOrders(records.map((record) => ({
+        id: `#ORD-${record.id.slice(0, 8).toUpperCase()}`,
+        customer: record.customer_name,
+        items: record.items,
+        amount: `₹${record.amount.toLocaleString('en-IN')}`,
+        payment: record.status === 'successful' ? 'Paid' : 'Failed',
+        fulfillment: record.fulfillment,
+        status: record.status === 'failed' ? 'Payment issue' : record.fulfillment,
+        date: new Date(record.created_at).toLocaleString(),
+      })))
+    }).catch(() => { if (active) onNotify('Could not load saved orders.') })
+    return () => { active = false }
+  }, [token, revision])
+
+  const allOrders = [...manualOrders, ...orders]
+  const filtered = allOrders.filter((order) => {
     const matchesSearch = `${order.id} ${order.customer} ${order.items} ${order.status} ${order.payment}`.toLowerCase().includes(search.toLowerCase())
     const matchesStatus = statusFilter === 'All' || order.status.toLowerCase() === statusFilter.toLowerCase()
     return matchesSearch && matchesStatus
@@ -273,6 +298,7 @@ function OrdersPage({ search, onSearch, onSelect, onNotify }: { search: string; 
           ))}
         </div>
         <button className="filter-button" onClick={handleExport}><Download size={15} /> Export CSV</button>
+        <button className="button primary" style={{ marginLeft: 'auto', padding: '6px 12px' }} onClick={onAddOrder}><Plus size={14} /> Add order</button>
       </div>
       <div className="data-table order-table">
         <div className="table-row table-head"><span>Order ID</span><span>Customer</span><span>Items</span><span>Amount</span><span>Payment</span><span>Fulfillment</span><span>Status</span><span /></div>
@@ -357,7 +383,38 @@ function InventoryPage({ onCreateTask, onNotify }: { onCreateTask: () => void; o
   </>
 }
 
-function CustomersPage({ onSelect }: { onSelect: (customer: typeof customers[number]) => void }) { return <><PageHeader eyebrow="RELATIONSHIPS / CUSTOMERS" title="Customers" subtitle="Understand your best customers and follow up when it matters." action="Export customers" /><section className="metric-grid compact"><Metric label="Total customers" value="6,842" change="6.8%" icon={Users} /><Metric label="Returning" value="38%" detail="+4.2% this month" icon={ArrowUpRight} tone="green" /><Metric label="High value" value="284" detail="₹42.6L lifetime spend" icon={UserRound} tone="blue" /><Metric label="Support issues" value="18" detail="4 unresolved" icon={AlertCircle} tone="amber" /></section><section className="panel table-panel"><div className="table-toolbar"><div className="table-search"><Search size={15} /><input placeholder="Search customers" /></div><button className="filter-button"><Filter size={15} /> Segment <ChevronDown size={13} /></button></div><div className="data-table customer-table"><div className="table-row table-head"><span>Customer</span><span>Orders</span><span>Total spend</span><span>Last order</span><span>Status</span><span>Support</span><span /></div>{customers.map((customer) => <button className="table-row table-data" key={customer.name} onClick={() => onSelect(customer)}><span className="customer-name"><span className="customer-initials">{customer.initials}</span>{customer.name}</span><span>{customer.orders}</span><span className="amount">{customer.spend}</span><span>{customer.last}</span><span><Status tone={customer.status === 'Needs attention' ? 'warning' : customer.status === 'High value' ? 'info' : 'success'}>{customer.status}</Status></span><span>{customer.issues ? <Status tone="danger">{`${customer.issues} issue`}</Status> : '—'}</span><ChevronRight size={15} /></button>)}</div></section></> }
+function CustomersPage({ token, revision, onSelect, onNotify, onAddCustomer }: { token: string; revision: number; onSelect: (customer: typeof customers[number]) => void; onNotify: (message: string) => void; onAddCustomer: () => void }) {
+  const [manualCustomers, setManualCustomers] = useState<Array<typeof customers[number]>>([])
+  useEffect(() => {
+    let active = true
+    getCustomers(token).then(({ customers: records }) => {
+      if (!active) return
+      setManualCustomers(records.map((record) => ({
+        name: record.name,
+        initials: record.name.split(' ').map((part) => part[0]).join('').slice(0, 2).toUpperCase(),
+        orders: 0,
+        spend: '₹0',
+        last: new Date(record.created_at).toLocaleString(),
+        status: record.segment,
+        issues: 0,
+      })))
+    }).catch(() => { if (active) onNotify('Could not load saved customers.') })
+    return () => { active = false }
+  }, [token, revision])
+
+  const allCustomers = [...manualCustomers, ...customers]
+  return <>
+    <PageHeader eyebrow="RELATIONSHIPS / CUSTOMERS" title="Customers" subtitle="Understand your best customers and follow up when it matters." action="Export customers" />
+    <section className="metric-grid compact"><Metric label="Total customers" value="6,842" change="6.8%" icon={Users} /><Metric label="Returning" value="38%" detail="+4.2% this month" icon={ArrowUpRight} tone="green" /><Metric label="High value" value="284" detail="₹42.6L lifetime spend" icon={UserRound} tone="blue" /><Metric label="Support issues" value="18" detail="4 unresolved" icon={AlertCircle} tone="amber" /></section>
+    <section className="panel table-panel">
+      <div className="table-toolbar"><div className="table-search"><Search size={15} /><input placeholder="Search customers" /></div><button className="filter-button"><Filter size={15} /> Segment <ChevronDown size={13} /></button><button className="button primary" style={{ marginLeft: 'auto', padding: '6px 12px' }} onClick={onAddCustomer}><Plus size={14} /> Add customer</button></div>
+      <div className="data-table customer-table">
+        <div className="table-row table-head"><span>Customer</span><span>Orders</span><span>Total spend</span><span>Last order</span><span>Status</span><span>Support</span><span /></div>
+        {allCustomers.map((customer) => <button className="table-row table-data" key={customer.name} onClick={() => onSelect(customer)}><span className="customer-name"><span className="customer-initials">{customer.initials}</span>{customer.name}</span><span>{customer.orders}</span><span className="amount">{customer.spend}</span><span>{customer.last}</span><span><Status tone={customer.status === 'Needs attention' ? 'warning' : customer.status === 'High value' ? 'info' : 'success'}>{customer.status}</Status></span><span>{customer.issues ? <Status tone="danger">{`${customer.issues} issue`}</Status> : '—'}</span><ChevronRight size={15} /></button>)}
+      </div>
+    </section>
+  </>
+}
 
 function PaymentsPage({ onNavigate, onNotify }: { onNavigate: (view: View) => void; onNotify: (message: string) => void }) {
   const handleExport = () => {
@@ -444,8 +501,14 @@ function ReportsPage({ onNotify }: { onNotify: (message: string) => void }) {
   </>
 }
 
-function SettingsPage({ theme, session, onToggleTheme, onNotify, onSaveName, onSignOut }: { theme: 'light' | 'dark'; session: AuthSession; onToggleTheme: () => void; onNotify: (message: string) => void; onSaveName: (name: string) => void; onSignOut: () => void }) {
+function SettingsPage({ token, theme, session, onToggleTheme, onNotify, onSaveName, onSignOut }: { token: string; theme: 'light' | 'dark'; session: AuthSession; onToggleTheme: () => void; onNotify: (message: string) => void; onSaveName: (name: string) => void; onSignOut: () => void }) {
   const [name, setName] = useState(session.user.name)
+  const [activity, setActivity] = useState<ActivityEvent[]>([])
+  useEffect(() => {
+    let active = true
+    getActivity(token).then(({ activity: records }) => { if (active) setActivity(records) }).catch(() => { if (active) onNotify('Could not load workspace activity.') })
+    return () => { active = false }
+  }, [token])
   return <>
     <PageHeader eyebrow="WORKSPACE / SETTINGS" title="Settings" subtitle="Manage your business workspace, team, and operational preferences." />
     <div className="settings-layout">
@@ -493,6 +556,9 @@ function SettingsPage({ theme, session, onToggleTheme, onNotify, onSaveName, onS
         </label>
         <label>Business email<input defaultValue="operations@sharmaelectronics.in" readOnly /></label>
         <button className="button primary" onClick={() => onNotify('Business profile saved.')}>Save changes</button>
+        <h2 style={{ marginTop: '28px' }}>Recent workspace activity</h2>
+        <p>Changes made by your account are saved and shown after you sign back in.</p>
+        <div className="activity-list">{activity.length ? activity.slice(0, 8).map((event) => <div className="activity-row" key={event.id}><span><strong>{event.description}</strong><small>{new Date(event.created_at).toLocaleString()}</small></span><Status tone={event.status === 'completed' ? 'success' : 'info'}>{event.status}</Status></div>) : <p>No workspace activity yet.</p>}</div>
       </section>
     </div>
   </>
@@ -501,6 +567,45 @@ function SettingsPage({ theme, session, onToggleTheme, onNotify, onSaveName, onS
 function OrderDrawer({ order, onClose, onNotify }: { order: typeof orders[number]; onClose: () => void; onNotify: (message: string) => void }) { return <div className="drawer-backdrop" onClick={onClose}><aside className="drawer" onClick={(event) => event.stopPropagation()}><div className="drawer-header"><div><span className="eyebrow">ORDER DETAILS</span><h2>{order.id}</h2></div><button onClick={onClose}><X size={19} /></button></div><div className="drawer-status"><Status tone="warning">{order.status}</Status><span>Placed {order.date}</span></div><section className="drawer-section"><h3>Customer</h3><div className="drawer-person"><span className="customer-initials">{order.customer.split(' ').map((part) => part[0]).join('')}</span><div><strong>{order.customer}</strong><small>customer@example.com</small></div></div></section><section className="drawer-section"><h3>Order summary</h3><div className="detail-line"><span>{order.items}</span><strong>{order.amount}</strong></div><div className="detail-line"><span>Payment</span><Status tone={order.payment === 'Failed' ? 'danger' : 'success'}>{order.payment}</Status></div><div className="detail-line"><span>Fulfillment</span><span>{order.fulfillment}</span></div></section><section className="drawer-section"><h3>Order timeline</h3><Timeline title="Order placed" detail={order.date} done /><Timeline title="Payment confirmed" detail="Today, 10:43 AM" done={order.payment === 'Paid'} /><Timeline title="Packed by operations" detail="Awaiting action" done={order.fulfillment === 'Packed'} /><Timeline title="Out for delivery" detail="Upcoming" done={false} /></section><section className="drawer-recommendation"><span><Sparkles size={15} /> AI suggested</span><strong>Prioritize this order for fulfillment</strong><p>This order is approaching its expected delivery window. Assign it to the next pickup batch.</p><button className="button primary" onClick={() => onNotify('Fulfillment task created.')}>Create task</button></section></aside></div> }
 function Timeline({ title, detail, done }: { title: string; detail: string; done: boolean }) { return <div className="timeline-row"><span className={done ? 'timeline-dot done' : 'timeline-dot'}>{done && <Check size={10} />}</span><div><strong>{title}</strong><small>{detail}</small></div></div> }
 function CustomerDrawer({ customer, onClose }: { customer: typeof customers[number]; onClose: () => void }) { return <div className="drawer-backdrop" onClick={onClose}><aside className="drawer" onClick={(event) => event.stopPropagation()}><div className="drawer-header"><div><span className="eyebrow">CUSTOMER PROFILE</span><h2>{customer.name}</h2></div><button onClick={onClose}><X size={19} /></button></div><div className="customer-hero"><span className="customer-initials large">{customer.initials}</span><div><strong>{customer.status}</strong><small>customer@example.com</small></div></div><div className="customer-stats"><div><b>{customer.orders}</b><span>Orders</span></div><div><b>{customer.spend}</b><span>Total spend</span></div><div><b>{customer.issues}</b><span>Issues</span></div></div><section className="drawer-section"><h3>Recent activity</h3><Timeline title="Order placed" detail="Today, 10:42 AM · #ORD-48291" done /><Timeline title="Support conversation" detail="Yesterday · Payment question" done /><Timeline title="First purchase" detail="March 14, 2025" done /></section></aside></div> }
+
+function CustomerModal({ token, onClose, onCreated }: { token: string; onClose: () => void; onCreated: () => void }) {
+  const [name, setName] = useState('')
+  const [email, setEmail] = useState('')
+  const [segment, setSegment] = useState('New')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const submit = async (event: React.FormEvent) => {
+    event.preventDefault()
+    setBusy(true); setError('')
+    try { await createCustomer(token, { name, email, segment }); onCreated() }
+    catch (requestError) { setError(requestError instanceof Error ? requestError.message : 'Unable to add customer.') }
+    finally { setBusy(false) }
+  }
+  return <div className="modal-backdrop" onClick={onClose}><div className="modal" onClick={(event) => event.stopPropagation()}><div className="modal-header"><div><span className="eyebrow">MANUAL ENTRY</span><h2>Add customer</h2></div><button onClick={onClose}><X size={18} /></button></div><form onSubmit={submit}><label>Customer name<input value={name} onChange={(event) => setName(event.target.value)} required minLength={2} /></label><label>Email address<input type="email" value={email} onChange={(event) => setEmail(event.target.value)} required /></label><label>Segment<select value={segment} onChange={(event) => setSegment(event.target.value)}><option>New</option><option>Returning</option><option>High-Value</option><option>At-Risk</option><option>Inactive</option></select></label>{error && <div className="auth-error" role="alert">{error}</div>}<div className="modal-actions"><button type="button" className="button outline" onClick={onClose}>Cancel</button><button className="button primary" type="submit" disabled={busy}><Check size={15} /> {busy ? 'Saving...' : 'Add customer'}</button></div></form></div></div>
+}
+
+function OrderModal({ token, onClose, onCreated }: { token: string; onClose: () => void; onCreated: () => void }) {
+  const [customerName, setCustomerName] = useState('')
+  const [email, setEmail] = useState('')
+  const [items, setItems] = useState('')
+  const [amount, setAmount] = useState('')
+  const [quantity, setQuantity] = useState('1')
+  const [status, setStatus] = useState<'successful' | 'failed'>('successful')
+  const [fulfillment, setFulfillment] = useState<'Processing' | 'Shipped' | 'Delivered'>('Processing')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const submit = async (event: React.FormEvent) => {
+    event.preventDefault()
+    setBusy(true); setError('')
+    try {
+      await createOrder(token, { customerName, email, items, amount: Number(amount), quantity: Number(quantity), status, fulfillment })
+      onCreated()
+    } catch (requestError) { setError(requestError instanceof Error ? requestError.message : 'Unable to add order.') }
+    finally { setBusy(false) }
+  }
+  return <div className="modal-backdrop" onClick={onClose}><div className="modal" onClick={(event) => event.stopPropagation()}><div className="modal-header"><div><span className="eyebrow">MANUAL ENTRY</span><h2>Add order</h2></div><button onClick={onClose}><X size={18} /></button></div><form onSubmit={submit}><label>Customer name<input value={customerName} onChange={(event) => setCustomerName(event.target.value)} required minLength={2} /></label><label>Customer email<input type="email" value={email} onChange={(event) => setEmail(event.target.value)} required /></label><label>Items<input value={items} onChange={(event) => setItems(event.target.value)} required minLength={2} /></label><label>Order amount (₹)<input type="number" min="0.01" step="0.01" value={amount} onChange={(event) => setAmount(event.target.value)} required /></label><label>Quantity<input type="number" min="1" step="1" value={quantity} onChange={(event) => setQuantity(event.target.value)} required /></label><label>Payment status<select value={status} onChange={(event) => setStatus(event.target.value as 'successful' | 'failed')}><option value="successful">Paid</option><option value="failed">Failed</option></select></label><label>Fulfillment<select value={fulfillment} onChange={(event) => setFulfillment(event.target.value as 'Processing' | 'Shipped' | 'Delivered')}><option>Processing</option><option>Shipped</option><option>Delivered</option></select></label>{error && <div className="auth-error" role="alert">{error}</div>}<div className="modal-actions"><button type="button" className="button outline" onClick={onClose}>Cancel</button><button className="button primary" type="submit" disabled={busy}><Check size={15} /> {busy ? 'Saving...' : 'Add order'}</button></div></form></div></div>
+}
+
 function TaskModal({ onClose, onCreate }: { onClose: () => void; onCreate: () => void }) { return <div className="modal-backdrop" onClick={onClose}><div className="modal" onClick={(event) => event.stopPropagation()}><div className="modal-header"><div><span className="eyebrow">NEW TASK</span><h2>Create operational task</h2></div><button onClick={onClose}><X size={18} /></button></div><label>Task title<input defaultValue="Follow up on delayed orders" /></label><label>Assign to<select defaultValue="Operations"><option>Operations</option><option>Inventory</option><option>Finance</option><option>Rahul Kapoor</option></select></label><label>Priority<select defaultValue="High"><option>High</option><option>Medium</option><option>Low</option></select></label><label>Notes<textarea defaultValue="Prioritize the 8 orders with the longest delivery delay." /></label><div className="modal-actions"><button className="button outline" onClick={onClose}>Cancel</button><button className="button primary" onClick={onCreate}><Check size={15} /> Create task</button></div></div></div> }
 
 export default App

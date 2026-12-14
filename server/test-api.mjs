@@ -14,6 +14,15 @@ try {
   const headers = { authorization: `Bearer ${demo.token}` }
   const dashboard = await fetch(`${base}/api/dashboard/summary`, { headers }).then((res) => res.json())
   assert.equal(dashboard.merchant.name, 'Sharma Electronics')
+  const testEmail = `api-test-${Date.now()}@example.com`
+  const customer = await fetch(`${base}/api/customers`, { method: 'POST', headers: { ...headers, 'content-type': 'application/json' }, body: JSON.stringify({ name: 'API Test Customer', email: testEmail, segment: 'New' }) }).then((res) => res.json())
+  assert.ok(customer.customer.id)
+  const order = await fetch(`${base}/api/orders`, { method: 'POST', headers: { ...headers, 'content-type': 'application/json' }, body: JSON.stringify({ customerName: 'API Test Customer', email: testEmail, items: 'Test product', amount: 1299, quantity: 2, status: 'successful', fulfillment: 'Processing' }) }).then((res) => res.json())
+  assert.ok(order.order.id)
+  const savedOrders = await fetch(`${base}/api/orders`, { headers }).then((res) => res.json())
+  assert.ok(savedOrders.orders.some((record) => record.id === order.order.id))
+  const activity = await fetch(`${base}/api/activity`, { headers }).then((res) => res.json())
+  assert.ok(activity.activity.some((event) => event.event_type === 'order.created'))
   const action = await fetch(`${base}/api/actions`, { method: 'POST', headers: { ...headers, 'content-type': 'application/json' }, body: JSON.stringify({ name: 'Test approval', reason: 'Verify workflow', expectedEffect: 'Verify execution', payload: { test: true } }) }).then((res) => res.json())
   const blocked = await fetch(`${base}/api/actions/${action.id}/execute`, { method: 'POST', headers }).then((res) => res.json())
   assert.match(blocked.error, /approved/i)

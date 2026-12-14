@@ -61,3 +61,9 @@
 .dark-mode .chart-lines>i{border-top-color:#1c2c42}
 .dark-mode .bar-area{border-bottom-color:#1c2c42}
 
+.activity-list{display:flex;flex-direction:column;gap:8px;margin-top:12px}
+.activity-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 12px;border:1px solid var(--line);border-radius:8px;background:var(--panel)}
+.activity-row>span{display:flex;flex-direction:column;gap:3px}
+.activity-row strong{font-size:12px}
+.activity-row small{color:var(--muted);font-size:10px}
+

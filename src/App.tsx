@@ -122,13 +122,13 @@ function App() {
   useEffect(() => {
     if (!session) return
     let active = true
-    getDashboardSummary(session.token)
+    getDashboardSummary(session.token, 1)
       .then((dashboard) => {
         if (active && dashboard) setSummary(dashboard.summary)
       })
       .catch(() => { if (active) { signOut(); notify('Your session has expired. Please sign in again.') } })
     return () => { active = false }
-  }, [session])
+  }, [session, dataRevision])
 
   if (!session) return <LoginPage onAuthenticated={signIn} />
 
@@ -153,7 +153,7 @@ function App() {
         </div>
       </header>
       <div className="content-area">
-        {view === 'overview' && <Overview userName={session.user.name} summary={summary} onNavigate={navigate} onCreateTask={() => setShowTaskModal(true)} onNotify={notify} />}
+        {view === 'overview' && <Overview userName={session.user.name} summary={summary} onNavigate={navigate} onAddOrder={() => setShowOrderModal(true)} onNotify={notify} />}
         {view === 'orders' && <OrdersPage token={token} revision={dataRevision} search={search} onSearch={setSearch} onSelect={setSelectedOrder} onNotify={notify} onAddOrder={() => setShowOrderModal(true)} />}
         {view === 'inventory' && <InventoryPage onCreateTask={() => setShowTaskModal(true)} onNotify={notify} />}
         {view === 'customers' && <CustomersPage token={token} revision={dataRevision} onSelect={setSelectedCustomer} onNotify={notify} onAddCustomer={() => setShowCustomerModal(true)} />}
@@ -207,10 +207,10 @@ function AppFooter() {
   )
 }
 
-function Overview({ userName, summary, onNavigate, onCreateTask, onNotify }: { userName: string; summary: DashboardSummary | null; onNavigate: (view: View) => void; onCreateTask: () => void; onNotify: (message: string) => void }) { return <>
-  <PageHeader eyebrow="MONDAY, SEPTEMBER 21, 2026" title={`Good morning, ${userName.split(' ')[0]}`} subtitle="Here's what needs your attention today." action="Create task" onAction={onCreateTask} />
+function Overview({ userName, summary, onNavigate, onAddOrder, onNotify }: { userName: string; summary: DashboardSummary | null; onNavigate: (view: View) => void; onAddOrder: () => void; onNotify: (message: string) => void }) { return <>
+  <PageHeader eyebrow="MONDAY, SEPTEMBER 21, 2026" title={`Good morning, ${userName.split(' ')[0]}`} subtitle="Here's what needs your attention today." action="Add order" onAction={onAddOrder} />
   <section className="payment-banner"><div className="payment-banner-icon"><Wallet size={19} /></div><div><span>Available for settlement</span><strong>₹1,26,840</strong></div><div className="payment-banner-meta"><span>Next settlement</span><b>Tomorrow, 10:00 AM</b></div><button onClick={() => onNavigate('payments')}>View settlements <ChevronRight size={14} /></button></section>
-  <section className="metric-grid"><Metric label="Today's revenue" value={`₹${(summary?.revenue ?? 284650).toLocaleString('en-IN')}`} change={`${summary?.change ?? 12.4}%`} detail="vs. previous period" icon={Wallet} tone="green" /><Metric label="Orders" value={(summary?.orders ?? 1284).toLocaleString('en-IN')} change="8.2%" detail="vs. previous period" icon={ClipboardList} /><Metric label="Customers" value={(summary?.customers ?? 18).toLocaleString('en-IN')} detail="active in this period" icon={Users} tone="amber" /><Metric label="Average order value" value={`₹${(summary?.averageOrderValue ?? 0).toLocaleString('en-IN')}`} detail="successful orders" icon={Wallet} tone="red" /></section>
+  <section className="metric-grid"><Metric label="Today's revenue" value={`₹${(summary?.revenue ?? 0).toLocaleString('en-IN')}`} change={`${summary?.change ?? 0}%`} detail="all successful orders today" icon={Wallet} tone="green" /><Metric label="Manual orders" value={(summary?.manualOrders ?? 0).toLocaleString('en-IN')} detail={`₹${(summary?.manualRevenue ?? 0).toLocaleString('en-IN')} manual revenue`} icon={ClipboardList} /><Metric label="Customers" value={(summary?.customers ?? 0).toLocaleString('en-IN')} detail="active today" icon={Users} tone="amber" /><Metric label="Average order value" value={`₹${(summary?.averageOrderValue ?? 0).toLocaleString('en-IN')}`} detail="successful orders today" icon={Wallet} tone="red" /></section>
   <div className="overview-grid"><section className="panel chart-panel"><PanelTitle title="Revenue trend" detail="Last 30 days" action="View analytics" onAction={() => onNavigate('analytics')} /><div className="chart-legend"><strong>₹8,42,640</strong><span><ArrowUpRight size={13} /> 12.4%</span><small>compared to previous period</small></div><TrendChart /></section><section className="panel operations-panel"><PanelTitle title="Pending operations" detail="4 need attention" action="View tasks" onAction={() => onNavigate('tasks')} /><Operation icon={Truck} title="12 orders are delayed" detail="Customer impact: High" button="Review orders" onClick={() => onNavigate('orders')} tone="red" /><Operation icon={Wallet} title="3 payment failures" detail="Follow-up required today" button="Review payments" onClick={() => onNavigate('payments')} tone="amber" /><Operation icon={Boxes} title="5 products may run out" detail="Within the next 3 days" button="View inventory" onClick={() => onNavigate('inventory')} tone="blue" /></section></div>
   <div className="overview-grid lower"><section className="panel"><PanelTitle title="Order volume" detail="Today by hour" action="View orders" onAction={() => onNavigate('orders')} /><Bars /></section><section className="panel"><PanelTitle title="Inventory alerts" detail="7 products" action="Manage inventory" onAction={() => onNavigate('inventory')} /><InventoryAlert product="VoltCharge 65W" stock="6 units left" detail="16 sold per day" tone="danger" /><InventoryAlert product="Wireless Keyboard" stock="18 units left" detail="24 sold per day" tone="warning" /><InventoryAlert product="MagSafe Flex Stand" stock="Out of stock" detail="5 sold per day" tone="danger" /></section></div>
   <section className="ai-strip"><div className="ai-strip-icon"><Sparkles size={18} /></div><div><span>AI suggested</span><strong>Start with 12 delayed orders</strong><p>Prioritize 8 orders with the longest delay to reduce customer impact.</p></div><button className="button outline" onClick={() => onNotify('AI action review opened.')}>Review recommendation</button></section>

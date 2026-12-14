@@ -13,7 +13,7 @@ async function request<T>(path: string, options: RequestInit = {}, token?: strin
 export type User = { id: string; name: string; email: string }
 export type AuthSession = { token: string; user: User; mode?: string }
 export type ActionResponse = { id: string; status: string }
-export type DashboardSummary = { revenue: number; orders: number; customers: number; averageOrderValue: number; change: number }
+export type DashboardSummary = { revenue: number; orders: number; customers: number; averageOrderValue: number; manualOrders: number; manualRevenue: number; change: number }
 export type ManualCustomer = { id: string; name: string; email: string; segment: string; created_at: string }
 export type ManualOrder = { id: string; customer_name: string; email: string; items: string; amount: number; quantity: number; status: 'successful' | 'failed'; fulfillment: 'Processing' | 'Shipped' | 'Delivered'; created_at: string }
 export type ActivityEvent = { id: string; event_type: string; description: string; status: string; related_action_id: string | null; metadata: Record<string, unknown>; created_at: string }
@@ -38,8 +38,8 @@ export function createRecoveryAction(token: string) {
   }, token)
 }
 
-export function getDashboardSummary(token: string) {
-  return request<{ summary: DashboardSummary }>('/dashboard/summary', {}, token)
+export function getDashboardSummary(token: string, days = 30) {
+  return request<{ summary: DashboardSummary }>(`/dashboard/summary?days=${days}`, {}, token)
 }
 
 export function getCustomers(token: string) {

@@ -6,8 +6,10 @@ import rateLimit from 'express-rate-limit'
 import bcrypt from 'bcryptjs'
 import jwt from 'jsonwebtoken'
 import Database from 'better-sqlite3'
+import { get, put } from '@vercel/blob'
 import { z } from 'zod'
 import { randomUUID } from 'node:crypto'
+import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -16,6 +18,29 @@ const app = express()
 const port = Number(process.env.PORT || 8787)
 const jwtSecret = process.env.JWT_SECRET || 'merchantops-local-demo-secret'
 const databaseFile = process.env.DATABASE_FILE || (process.env.VERCEL ? path.join('/tmp', 'merchantops.db') : path.join(__dirname, 'merchantops.db'))
+const persistentBlobPath = 'merchantops.db'
+
+async function loadPersistentDatabase() {
+  if (!process.env.VERCEL || !process.env.BLOB_STORE_ID) return
+  const result = await get(persistentBlobPath, { access: 'private', useCache: false })
+  if (!result) return
+  const chunks = []
+  for await (const chunk of result.stream) chunks.push(Buffer.from(chunk))
+  fs.writeFileSync(databaseFile, Buffer.concat(chunks))
+}
+
+async function persistDatabase() {
+  if (!process.env.VERCEL || !process.env.BLOB_STORE_ID) return
+  db.pragma('wal_checkpoint(TRUNCATE)')
+  await put(persistentBlobPath, fs.readFileSync(databaseFile), {
+    access: 'private',
+    addRandomSuffix: false,
+    allowOverwrite: true,
+    contentType: 'application/x-sqlite3',
+  })
+}
+
+await loadPersistentDatabase()
 const db = new Database(databaseFile)
 db.pragma('journal_mode = WAL')
 db.pragma('foreign_keys = ON')
@@ -24,6 +49,20 @@ app.use(helmet())
 app.use(cors({ origin: process.env.FRONTEND_ORIGIN || 'http://localhost:5173', credentials: true }))
 app.use(express.json({ limit: '1mb' }))
 app.use(rateLimit({ windowMs: 60_000, limit: 120, standardHeaders: true, legacyHeaders: false }))
+app.use((req, res, next) => {
+  const sendJson = res.json.bind(res)
+  res.json = (body) => {
+    if (!process.env.VERCEL || !['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) return sendJson(body)
+    return persistDatabase()
+      .then(() => sendJson(body))
+      .catch((error) => {
+        console.error('Unable to persist the production database.', error)
+        res.status(500)
+        return sendJson({ error: 'The change could not be saved permanently.' })
+      })
+  }
+  next()
+})
 
 const now = () => new Date().toISOString()
 const clamp = (value, min, max) => Math.min(max, Math.max(min, value))
@@ -109,6 +148,7 @@ function summary(merchantId, days = 30) {
 function insightData(merchantId) { const s = summary(merchantId, 7); return { businessHealth: s, findings: [{ title: 'Revenue is down 18%', detail: 'Returning customer orders are the main driver of the recent dip.', type: 'risk' }, { title: 'Audio is an opportunity', detail: 'AirBeat Pro Earbuds are trending up 24.6% this week.', type: 'opportunity' }], recommendations: ['Re-engage 42 recently inactive customers.', 'Promote AirBeat Pro with a limited-time offer.', 'Monitor performance for the next 7 days.'] } }
 
 migrate(); seed()
+await persistDatabase()
 
 app.get('/api/health', (_req, res) => res.json({ status: 'ok', mode: 'demo', timestamp: now() }))
 app.post('/api/auth/register', asyncRoute(async (req, res) => { const input = z.object({ name: z.string().min(2), email: z.string().email(), password: z.string().min(8) }).parse(req.body); if (db.prepare('SELECT id FROM users WHERE email = ?').get(input.email)) return res.status(409).json({ error: 'An account with that email already exists.' }); const userId = randomUUID(); const merchantId = randomUUID(); const created = now(); db.prepare('INSERT INTO users VALUES (?, ?, ?, ?, ?)').run(userId, input.name, input.email, await bcrypt.hash(input.password, 10), created); db.prepare('INSERT INTO merchants VALUES (?, ?, ?, ?, ?, ?)').run(merchantId, userId, `${input.name}'s business`, 'Retail', 1, created); db.prepare('INSERT INTO settings VALUES (?, ?, ?, ?)').run(merchantId, 'English', 1, 1); logActivity(merchantId, 'auth.registered', 'Merchant account created.', 'completed'); const user = { id: userId, name: input.name, email: input.email }; res.status(201).json({ user, token: tokenFor(user) }) }))

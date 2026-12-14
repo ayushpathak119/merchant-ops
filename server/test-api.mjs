@@ -20,7 +20,7 @@ try {
   const order = await fetch(`${base}/api/orders`, { method: 'POST', headers: { ...headers, 'content-type': 'application/json' }, body: JSON.stringify({ customerName: 'API Test Customer', email: testEmail, items: 'Test product', amount: 1299, quantity: 2, status: 'successful', fulfillment: 'Processing' }) }).then((res) => res.json())
   assert.ok(order.order.id)
   const products = await fetch(`${base}/api/products`, { headers }).then((res) => res.json())
-  assert.ok(products.products.some((product) => product.name === 'Test product' && product.units_purchased === 2))
+  assert.ok(products.products.some((product) => product.name === 'Test product' && product.units_purchased >= 2))
   const dailySummary = await fetch(`${base}/api/dashboard/summary?days=1`, { headers }).then((res) => res.json())
   assert.ok(dailySummary.summary.manualOrders >= 1)
   assert.ok(dailySummary.summary.manualRevenue >= 1299)

@@ -37,6 +37,8 @@ npm run test:api
 
 The API listens on `http://localhost:8787`. It uses SQLite by default so the full demo works without PostgreSQL. Copy `.env.example` to `.env` to configure the port, CORS origin, JWT secret, or database file.
 
+On Vercel, connect a private Vercel Blob store named `merchantops-db`. The API loads the SQLite database from that store and saves mutation results back to it, so account credentials and merchant records survive deployments and serverless instance restarts. The connected store supplies `BLOB_STORE_ID` and Vercel OIDC credentials automatically.
+
 ## Backend API
 
 The API includes:

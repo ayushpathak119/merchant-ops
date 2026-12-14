@@ -36,11 +36,11 @@ export function exportOrdersCSV(orders: Array<{ id: string; customer: string; it
 export function exportPaymentsCSV(orders: Array<{ id: string; customer: string; amount: string; payment: string; date: string }>) {
   const timestamp = new Date().toISOString().split('T')[0]
   const headers = ['Transaction ID', 'Customer', 'Amount', 'Method', 'Payment Status', 'Date']
-  const rows = orders.map((o, idx) => [
-    `TXN-${48291 - idx}`,
+  const rows = orders.map((o) => [
+    o.id,
     o.customer,
     o.amount,
-    idx % 2 ? 'UPI' : 'Card ···· 4821',
+    'Manual entry',
     o.payment,
     o.date,
   ])

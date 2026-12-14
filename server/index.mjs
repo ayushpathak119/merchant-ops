@@ -36,6 +36,7 @@ function migrate() {
     CREATE TABLE IF NOT EXISTS merchants (id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id), name TEXT NOT NULL, category TEXT NOT NULL, demo_mode INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS products (id TEXT PRIMARY KEY, merchant_id TEXT NOT NULL REFERENCES merchants(id), name TEXT NOT NULL, category TEXT NOT NULL, price REAL NOT NULL, stock INTEGER NOT NULL, created_at TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS customers (id TEXT PRIMARY KEY, merchant_id TEXT NOT NULL REFERENCES merchants(id), name TEXT NOT NULL, email TEXT NOT NULL, segment TEXT NOT NULL, created_at TEXT NOT NULL, source TEXT NOT NULL DEFAULT 'seeded');
+    CREATE TABLE IF NOT EXISTS manual_products (id TEXT PRIMARY KEY, merchant_id TEXT NOT NULL REFERENCES merchants(id), name TEXT NOT NULL, created_at TEXT NOT NULL, UNIQUE(merchant_id, name));
     CREATE TABLE IF NOT EXISTS manual_orders (id TEXT PRIMARY KEY, merchant_id TEXT NOT NULL REFERENCES merchants(id), customer_id TEXT NOT NULL REFERENCES customers(id), customer_name TEXT NOT NULL, email TEXT NOT NULL, items TEXT NOT NULL, amount REAL NOT NULL, quantity INTEGER NOT NULL, status TEXT NOT NULL, fulfillment TEXT NOT NULL, created_at TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS transactions (id TEXT PRIMARY KEY, merchant_id TEXT NOT NULL REFERENCES merchants(id), product_id TEXT NOT NULL REFERENCES products(id), customer_id TEXT NOT NULL REFERENCES customers(id), amount REAL NOT NULL, quantity INTEGER NOT NULL, status TEXT NOT NULL, transaction_date TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS ai_conversations (id TEXT PRIMARY KEY, merchant_id TEXT NOT NULL REFERENCES merchants(id), created_at TEXT NOT NULL);
@@ -102,8 +103,8 @@ function summary(merchantId, days = 30) {
   const sales = `SELECT amount, customer_id, transaction_date AS created_at FROM transactions WHERE merchant_id = ? AND status = 'successful' AND transaction_date >= ? UNION ALL SELECT amount, customer_id, created_at FROM manual_orders WHERE merchant_id = ? AND status = 'successful' AND created_at >= ?`
   const row = db.prepare(`SELECT COALESCE(SUM(amount),0) AS revenue, COUNT(*) AS orders, COUNT(DISTINCT customer_id) AS customers, COALESCE(AVG(NULLIF(amount,0)),0) AS aov FROM (${sales})`).get(merchantId, since, merchantId, since)
   const previous = db.prepare(`SELECT COALESCE(SUM(amount),0) AS revenue FROM (SELECT amount, transaction_date AS created_at FROM transactions WHERE merchant_id = ? AND status = 'successful' AND transaction_date >= ? AND transaction_date < ? UNION ALL SELECT amount, created_at FROM manual_orders WHERE merchant_id = ? AND status = 'successful' AND created_at >= ? AND created_at < ?)`).get(merchantId, previousSince, since, merchantId, previousSince, since)
-  const manual = db.prepare(`SELECT COUNT(*) AS orders, COALESCE(SUM(amount),0) AS revenue FROM manual_orders WHERE merchant_id = ? AND status = 'successful' AND created_at >= ?`).get(merchantId, since)
-  return { revenue: Math.round(row.revenue), orders: row.orders, customers: row.customers, averageOrderValue: Math.round(row.aov), manualOrders: manual.orders, manualRevenue: Math.round(manual.revenue), change: previous.revenue ? Number((((row.revenue - previous.revenue) / previous.revenue) * 100).toFixed(1)) : 0 }
+  const manual = db.prepare(`SELECT COUNT(*) AS orders, COALESCE(SUM(CASE WHEN status = 'successful' THEN amount ELSE 0 END),0) AS revenue, COALESCE(AVG(CASE WHEN status = 'successful' THEN amount END),0) AS aov, COUNT(DISTINCT customer_id) AS customers FROM manual_orders WHERE merchant_id = ? AND created_at >= ?`).get(merchantId, since)
+  return { revenue: Math.round(row.revenue), orders: row.orders, customers: row.customers, averageOrderValue: Math.round(row.aov), manualOrders: manual.orders, manualRevenue: Math.round(manual.revenue), manualAverageOrderValue: Math.round(manual.aov), manualCustomers: manual.customers, change: previous.revenue ? Number((((row.revenue - previous.revenue) / previous.revenue) * 100).toFixed(1)) : 0 }
 }
 function insightData(merchantId) { const s = summary(merchantId, 7); return { businessHealth: s, findings: [{ title: 'Revenue is down 18%', detail: 'Returning customer orders are the main driver of the recent dip.', type: 'risk' }, { title: 'Audio is an opportunity', detail: 'AirBeat Pro Earbuds are trending up 24.6% this week.', type: 'opportunity' }], recommendations: ['Re-engage 42 recently inactive customers.', 'Promote AirBeat Pro with a limited-time offer.', 'Monitor performance for the next 7 days.'] } }
 
@@ -128,6 +129,16 @@ app.post('/api/customers', auth, requireMerchant, (req, res) => {
   res.status(201).json({ customer: { id, name: input.name, email: input.email, segment: input.segment, created_at: created } })
 })
 app.get('/api/orders', auth, requireMerchant, (req, res) => res.json({ orders: db.prepare('SELECT id, customer_name, email, items, amount, quantity, status, fulfillment, created_at FROM manual_orders WHERE merchant_id = ? ORDER BY created_at DESC').all(req.merchant.id) }))
+app.get('/api/products', auth, requireMerchant, (req, res) => res.json({ products: db.prepare(`SELECT p.id, p.name, p.created_at, COALESCE(SUM(CASE WHEN o.status = 'successful' THEN o.quantity ELSE 0 END),0) AS units_purchased, COUNT(CASE WHEN o.status = 'successful' THEN 1 END) AS purchase_orders FROM manual_products p LEFT JOIN manual_orders o ON o.merchant_id = p.merchant_id AND LOWER(o.items) = LOWER(p.name) WHERE p.merchant_id = ? GROUP BY p.id ORDER BY units_purchased DESC, p.name`).all(req.merchant.id) }))
+app.post('/api/products', auth, requireMerchant, (req, res) => {
+  const input = z.object({ name: z.string().trim().min(2) }).parse(req.body)
+  const existing = db.prepare('SELECT id, name, created_at FROM manual_products WHERE merchant_id = ? AND LOWER(name) = LOWER(?)').get(req.merchant.id, input.name)
+  if (existing) return res.status(409).json({ error: 'A product with that name already exists.' })
+  const id = randomUUID(); const created = now()
+  db.prepare('INSERT INTO manual_products VALUES (?, ?, ?, ?)').run(id, req.merchant.id, input.name, created)
+  logActivity(req.merchant.id, 'product.created', `Product added manually: ${input.name}`, 'completed', null, { productId: id })
+  res.status(201).json({ product: { id, name: input.name, created_at: created, units_purchased: 0, purchase_orders: 0 } })
+})
 app.post('/api/orders', auth, requireMerchant, (req, res) => {
   const input = z.object({ customerName: z.string().trim().min(2), email: z.string().email(), items: z.string().trim().min(2), amount: z.number().positive(), quantity: z.number().int().positive().default(1), status: z.enum(['successful', 'failed']).default('successful'), fulfillment: z.enum(['Processing', 'Shipped', 'Delivered']).default('Processing') }).parse(req.body)
   let customer = db.prepare('SELECT id FROM customers WHERE merchant_id = ? AND email = ?').get(req.merchant.id, input.email)
@@ -137,6 +148,7 @@ app.post('/api/orders', auth, requireMerchant, (req, res) => {
     customer = { id: customerId }
   }
   const id = randomUUID(); const created = now()
+  db.prepare('INSERT OR IGNORE INTO manual_products (id, merchant_id, name, created_at) VALUES (?, ?, ?, ?)').run(randomUUID(), req.merchant.id, input.items, created)
   db.prepare('INSERT INTO manual_orders VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run(id, req.merchant.id, customer.id, input.customerName, input.email, input.items, input.amount, input.quantity, input.status, input.fulfillment, created)
   logActivity(req.merchant.id, 'order.created', `Order added manually: ${input.items} for ${input.customerName}`, 'completed', null, { orderId: id, amount: input.amount, status: input.status })
   res.status(201).json({ order: { id, customer_name: input.customerName, email: input.email, items: input.items, amount: input.amount, quantity: input.quantity, status: input.status, fulfillment: input.fulfillment, created_at: created } })

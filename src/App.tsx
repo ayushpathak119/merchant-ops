@@ -47,6 +47,13 @@ function useCurrentTime() {
   return now
 }
 
+function timeGreeting(date: Date) {
+  const hour = date.getHours()
+  if (hour < 12) return 'Good morning'
+  if (hour < 17) return 'Good afternoon'
+  return 'Good evening'
+}
+
 function LoginPage({ onAuthenticated }: { onAuthenticated: (session: AuthSession) => void }) {
   const [mode, setMode] = useState<'login' | 'register'>('login')
   const [name, setName] = useState('')
@@ -213,7 +220,7 @@ function AppFooter() {
 }
 
 function Overview({ userName, summary, now, onNavigate, onAddOrder, onNotify }: { userName: string; summary: DashboardSummary | null; now: Date; onNavigate: (view: View) => void; onAddOrder: () => void; onNotify: (message: string) => void }) { return <>
-  <PageHeader eyebrow={now.toLocaleString([], { dateStyle: 'full', timeStyle: 'short' })} title={`Good morning, ${userName.split(' ')[0]}`} subtitle="Your live manual order and payment totals." action="Add order" onAction={onAddOrder} />
+  <PageHeader eyebrow={now.toLocaleString([], { dateStyle: 'full', timeStyle: 'short' })} title={`${timeGreeting(now)}, ${userName.split(' ')[0]}`} subtitle="Your live manual order and payment totals." action="Add order" onAction={onAddOrder} />
   <section className="payment-banner"><div className="payment-banner-icon"><Wallet size={19} /></div><div><span>Paid revenue today</span><strong>₹{(summary?.manualRevenue ?? 0).toLocaleString('en-IN')}</strong></div><div className="payment-banner-meta"><span>Source</span><b>Manual paid orders only</b></div><button onClick={() => onNavigate('payments')}>View payments <ChevronRight size={14} /></button></section>
   <section className="metric-grid"><Metric label="Paid revenue today" value={`₹${(summary?.manualRevenue ?? 0).toLocaleString('en-IN')}`} detail="manual paid orders only" icon={Wallet} tone="green" /><Metric label="Manual orders" value={(summary?.manualOrders ?? 0).toLocaleString('en-IN')} detail="orders added manually" icon={ClipboardList} /><Metric label="Customers" value={(summary?.manualCustomers ?? 0).toLocaleString('en-IN')} detail="customers on manual orders" icon={Users} tone="amber" /><Metric label="Average order value" value={`₹${(summary?.manualAverageOrderValue ?? 0).toLocaleString('en-IN')}`} detail="successful manual orders" icon={Wallet} tone="red" /></section>
   <section className="panel" style={{ marginTop: '18px' }}><PanelTitle title="Manual order workspace" detail="No sample orders are shown" action="Add order" onAction={onAddOrder} /><div style={{ padding: '22px', color: 'var(--muted)', fontSize: '12px' }}>{summary?.manualOrders ? `${summary.manualOrders} manual order${summary.manualOrders === 1 ? '' : 's'} have been added. Open Orders to review them.` : 'No manual orders have been added yet. Add an order to begin tracking revenue and product demand.'}</div></section>

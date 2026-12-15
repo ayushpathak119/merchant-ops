@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import {
   AlertCircle, BarChart3, Bell, Boxes, Check, ChevronDown, ChevronRight, CircleHelp,
   ClipboardList, Clock3, Download, FileBarChart, FileText, Filter, LayoutDashboard,
@@ -6,12 +6,13 @@ import {
   Sparkles, Sun, Truck, UserRound, Users, Wallet, X, ArrowDownRight, ArrowUpRight,
 } from 'lucide-react'
 import './App.css'
-import { approveAction, askAssistant, createCustomer, createOrder, createProduct, createRecoveryAction, enterDemoMode, executeAction, getActivity, getCustomers, getDashboardSummary, getOrders, getProducts, login, register, type ActivityEvent, type AuthSession, type DashboardSummary, type ManualProduct } from './services/api'
+import { approveAction, askAssistant, createCustomer, createOrder, createProduct, createRecoveryAction, enterDemoMode, executeAction, getActivity, getCustomers, getDashboardSummary, getOrders, getProducts, login, register, type ActivityEvent, type AuthSession, type DashboardSummary, type ManualOrder, type ManualProduct } from './services/api'
 import { exportInventoryCSV, exportOrdersCSV, exportPaymentsCSV } from './utils/export'
 
 type View = 'overview' | 'orders' | 'inventory' | 'customers' | 'payments' | 'ai' | 'tasks' | 'analytics' | 'reports' | 'settings'
 type Icon = typeof LayoutDashboard
 type OrderRecord = { id: string; customer: string; email: string; items: string; amount: string; payment: string; fulfillment: string; status: string; date: string }
+type TaskRecord = { id: string; task: string; priority: 'High' | 'Medium' | 'Low'; assigned: string; status: 'Pending' | 'In progress' | 'Completed'; due: string; notes: string; createdAt: string }
 
 const navGroups = [
   { label: 'Workspace', items: [{ label: 'Overview', icon: LayoutDashboard, view: 'overview' as View }, { label: 'Orders', icon: ClipboardList, view: 'orders' as View }, { label: 'Inventory', icon: Boxes, view: 'inventory' as View }, { label: 'Customers', icon: Users, view: 'customers' as View }, { label: 'Payments', icon: Wallet, view: 'payments' as View }] },
@@ -31,12 +32,23 @@ const customers = [
   { name: 'Ananya Bose', initials: 'AB', orders: 11, spend: '₹27,340', last: 'Today, 09:21 AM', status: 'Returning', issues: 0 },
   { name: 'Kabir Nair', initials: 'KN', orders: 2, spend: '₹3,280', last: 'Yesterday, 06:44 PM', status: 'New', issues: 0 },
 ]
-const tasks = [
-  { task: 'Resolve delayed orders', priority: 'High', assigned: 'Operations', status: 'In progress', due: 'Today' },
-  { task: 'Restock wireless keyboards', priority: 'Medium', assigned: 'Inventory', status: 'Pending', due: 'Tomorrow' },
-  { task: 'Review failed payments', priority: 'High', assigned: 'Finance', status: 'Pending', due: 'Today' },
-  { task: 'Confirm supplier delivery window', priority: 'Low', assigned: 'Rahul', status: 'Completed', due: 'Yesterday' },
-]
+const TASKS_STORAGE_KEY = 'merchantops.tasks'
+const TASK_ALARM_STORAGE_KEY = 'merchantops.taskAlarmEnabled'
+const TASK_ALARM_LAST_STORAGE_KEY = 'merchantops.taskAlarmLast'
+const TASK_ALARM_INTERVAL = 24 * 60 * 60 * 1000
+
+function readStoredTasks(): TaskRecord[] {
+  try {
+    const value = JSON.parse(localStorage.getItem(TASKS_STORAGE_KEY) || '[]')
+    return Array.isArray(value) ? value as TaskRecord[] : []
+  } catch {
+    return []
+  }
+}
+
+function readStoredAlarmEnabled() {
+  try { return localStorage.getItem(TASK_ALARM_STORAGE_KEY) === 'true' } catch { return false }
+}
 
 function useCurrentTime() {
   const [now, setNow] = useState(() => new Date())
@@ -104,6 +116,9 @@ function App() {
   const [showProductModal, setShowProductModal] = useState(false)
   const [dataRevision, setDataRevision] = useState(0)
   const [toast, setToast] = useState('')
+  const [tasks, setTasks] = useState<TaskRecord[]>(readStoredTasks)
+  const [taskAlarmEnabled, setTaskAlarmEnabled] = useState(readStoredAlarmEnabled)
+  const alarmAudioRef = useRef<AudioContext | null>(null)
 
   const notify = (message: string) => { setToast(message); window.setTimeout(() => setToast(''), 2600) }
   const navigate = (next: View) => { setView(next); setMobileNav(false) }
@@ -129,6 +144,78 @@ function App() {
   const signIn = (nextSession: AuthSession) => { setSession(nextSession); localStorage.setItem('merchantpay.session', JSON.stringify(nextSession)) }
   const saveProfileName = (name: string) => { if (!session) return; const nextSession = { ...session, user: { ...session.user, name } }; setSession(nextSession); localStorage.setItem('merchantpay.session', JSON.stringify(nextSession)); notify('Your profile name was updated.') }
   const signOut = () => { setSession(null); setSummary(null); localStorage.removeItem('merchantpay.session') }
+
+  const persistTasks = (next: TaskRecord[]) => {
+    setTasks(next)
+    localStorage.setItem(TASKS_STORAGE_KEY, JSON.stringify(next))
+  }
+
+  const createTask = (task: Omit<TaskRecord, 'id' | 'createdAt' | 'status'>) => {
+    const nextTask: TaskRecord = {
+      ...task,
+      id: crypto.randomUUID(),
+      status: 'Pending',
+      createdAt: new Date().toISOString(),
+    }
+    persistTasks([...tasks, nextTask])
+    setShowTaskModal(false)
+    notify('Task created and saved.')
+  }
+
+  const toggleTaskComplete = (id: string) => {
+    persistTasks(tasks.map((task) => task.id === id ? { ...task, status: task.status === 'Completed' ? 'Pending' : 'Completed' } : task))
+  }
+
+  const prepareAlarmAudio = () => {
+    if (!alarmAudioRef.current) alarmAudioRef.current = new AudioContext()
+    if (alarmAudioRef.current.state === 'suspended') void alarmAudioRef.current.resume()
+  }
+
+  const playTaskAlarm = () => {
+    const context = alarmAudioRef.current
+    if (!context || context.state !== 'running') return
+    const now = context.currentTime
+    for (let index = 0; index < 3; index += 1) {
+      const oscillator = context.createOscillator()
+      const gain = context.createGain()
+      const start = now + index * 0.35
+      oscillator.frequency.value = index % 2 === 0 ? 880 : 660
+      gain.gain.setValueAtTime(0.0001, start)
+      gain.gain.exponentialRampToValueAtTime(0.18, start + 0.02)
+      gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.22)
+      oscillator.connect(gain)
+      gain.connect(context.destination)
+      oscillator.start(start)
+      oscillator.stop(start + 0.24)
+    }
+  }
+
+  const setTaskAlarm = (enabled: boolean) => {
+    setTaskAlarmEnabled(enabled)
+    localStorage.setItem(TASK_ALARM_STORAGE_KEY, String(enabled))
+    if (enabled) {
+      prepareAlarmAudio()
+      localStorage.setItem(TASK_ALARM_LAST_STORAGE_KEY, String(Date.now()))
+      notify('24-hour incomplete-task alarm enabled.')
+    } else {
+      notify('24-hour incomplete-task alarm disabled.')
+    }
+  }
+
+  useEffect(() => {
+    if (!taskAlarmEnabled) return
+    const checkAlarm = () => {
+      const hasIncompleteTask = tasks.some((task) => task.status !== 'Completed')
+      const lastAlarm = Number(localStorage.getItem(TASK_ALARM_LAST_STORAGE_KEY) || 0)
+      if (!hasIncompleteTask || Date.now() - lastAlarm < TASK_ALARM_INTERVAL) return
+      playTaskAlarm()
+      localStorage.setItem(TASK_ALARM_LAST_STORAGE_KEY, String(Date.now()))
+      notify('An incomplete task has been waiting for 24 hours.')
+    }
+    checkAlarm()
+    const timer = window.setInterval(checkAlarm, 60 * 1000)
+    return () => window.clearInterval(timer)
+  }, [taskAlarmEnabled, tasks])
 
   useEffect(() => {
     if (!session) return
@@ -170,16 +257,16 @@ function App() {
         {view === 'customers' && <CustomersPage token={token} revision={dataRevision} onSelect={setSelectedCustomer} onNotify={notify} onAddCustomer={() => setShowCustomerModal(true)} />}
         {view === 'payments' && <PaymentsPage token={token} revision={dataRevision} onNavigate={navigate} onNotify={notify} />}
         {view === 'ai' && <ConnectedAssistant token={token} onNavigate={navigate} onCreateTask={() => setShowTaskModal(true)} onNotify={notify} />}
-        {view === 'tasks' && <TasksPage onCreate={() => setShowTaskModal(true)} onNotify={notify} />}
-        {view === 'analytics' && <AnalyticsPage />}
+        {view === 'tasks' && <TasksPage tasks={tasks} onCreate={() => setShowTaskModal(true)} onToggleComplete={toggleTaskComplete} onNotify={notify} />}
+        {view === 'analytics' && <AnalyticsPage token={token} />}
         {view === 'reports' && <ReportsPage onNotify={notify} />}
-        {view === 'settings' && <SettingsPage token={token} theme={theme} session={session} onToggleTheme={toggleTheme} onNotify={notify} onSaveName={saveProfileName} onSignOut={signOut} />}
+        {view === 'settings' && <SettingsPage token={token} theme={theme} session={session} taskAlarmEnabled={taskAlarmEnabled} onToggleTaskAlarm={setTaskAlarm} onToggleTheme={toggleTheme} onNotify={notify} onSaveName={saveProfileName} onSignOut={signOut} />}
         <AppFooter />
       </div>
     </main>
     {selectedOrder && <OrderDrawer order={selectedOrder} onClose={() => setSelectedOrder(null)} onNotify={notify} />}
     {selectedCustomer && <CustomerDrawer customer={selectedCustomer} onClose={() => setSelectedCustomer(null)} />}
-    {showTaskModal && <TaskModal onClose={() => setShowTaskModal(false)} onCreate={() => { setShowTaskModal(false); notify('Task created and assigned to Operations.') }} />}
+    {showTaskModal && <TaskModal onClose={() => setShowTaskModal(false)} onCreate={createTask} />}
     {showCustomerModal && <CustomerModal token={token} onClose={() => setShowCustomerModal(false)} onCreated={() => { setShowCustomerModal(false); setDataRevision((value) => value + 1); notify('Customer added to your workspace.') }} />}
     {showOrderModal && <OrderModal token={token} onClose={() => setShowOrderModal(false)} onCreated={() => { setShowOrderModal(false); setDataRevision((value) => value + 1); notify('Order added to your workspace.') }} />}
     {showProductModal && <ProductModal token={token} onClose={() => setShowProductModal(false)} onCreated={() => { setShowProductModal(false); setDataRevision((value) => value + 1); notify('Product added to your workspace.') }} />}
@@ -252,7 +339,17 @@ function ConnectedAssistant({ token, onNavigate, onCreateTask, onNotify }: { tok
   if (!token) return <Assistant onNavigate={onNavigate} onCreateTask={onCreateTask} onNotify={onNotify} />
   return <><PageHeader eyebrow="OPERATIONS / AI ASSISTANT" title="Operations Assistant" subtitle="Ask about your business or request an operational action." /><div className="assistant-layout"><section className="panel assistant-panel"><div className="assistant-header"><span className="assistant-symbol"><Sparkles size={18} /></span><div><strong>Operations Assistant</strong><small>{working ? 'Analyzing your business activity...' : 'Connected to your business activity'}</small></div><Status tone="success">Ready</Status></div><div className="assistant-body">{response ? <div className="assistant-response"><div className="response-label">Backend finding</div><h2>{response.summary}</h2><div className="response-block"><span>Recommendations</span>{response.recommendations.map((recommendation) => <strong key={recommendation}>{recommendation}</strong>)}</div><div className="assistant-actions"><button className="button primary" onClick={runRecovery} disabled={working || completed}>{completed ? 'Workflow executed' : 'Approve & execute'}</button><button className="button outline" onClick={() => onNavigate('orders')}>Review orders</button></div></div> : <div className="assistant-empty"><div className="assistant-empty-icon"><Sparkles size={20} /></div><h2>What would you like to understand?</h2><p>Use the operational context from orders, inventory, payments, and tasks.</p><div className="prompt-grid"><button onClick={ask}>Which orders need attention today?</button><button onClick={() => onNavigate('inventory')}>Which products should I restock?</button><button onClick={() => onNavigate('payments')}>Show today's failed payments.</button><button onClick={onCreateTask}>Create a task for delayed orders.</button></div></div>}</div><div className="assistant-input"><input placeholder="Ask about orders, inventory, payments..." onKeyDown={(event) => { if (event.key === 'Enter') ask() }} /><button className="button primary" onClick={ask} disabled={working}>{working ? 'Working...' : 'Ask assistant'}</button></div></section><aside className="assistant-aside"><div className="aside-label">RECENT ASSISTANT WORK</div><div className="recent-ai"><AiHistory title="Live backend analysis" time="Connected now" /><AiHistory title="Recovery workflow" time={completed ? 'Executed in Demo Mode' : 'Awaiting approval'} /></div><div className="guardrail"><ShieldCheck size={17} /><div><strong>Approval required</strong><p>Actions that change your business data always need your confirmation.</p></div></div></aside></div></>
 }
-function TrendChart() { return <div className="trend-chart"><div className="y-labels"><span>₹3L</span><span>₹2L</span><span>₹1L</span><span>₹0</span></div><div className="chart-lines"><i /><i /><i /><i /><svg viewBox="0 0 640 190" preserveAspectRatio="none"><path d="M0 148 C30 143 44 122 67 132 S105 115 128 124 S160 93 184 108 S218 88 241 98 S273 115 299 76 S329 100 354 72 S387 84 410 58 S443 74 467 49 S504 60 526 36 S563 50 592 26 S621 30 640 17" fill="none" stroke="#2262a3" strokeWidth="2.5" vectorEffect="non-scaling-stroke" /></svg><div className="chart-x"><span>Aug 23</span><span>Aug 30</span><span>Sep 06</span><span>Sep 13</span><span>Sep 20</span></div></div></div> }
+function TrendChart({ values, labels }: { values?: number[]; labels?: string[] } = {}) {
+  const chartValues = values || [300000, 250000, 180000, 220000, 160000, 120000, 90000]
+  const max = Math.max(...chartValues, 1)
+  const path = chartValues.map((value, index) => {
+    const x = chartValues.length === 1 ? 320 : (index / (chartValues.length - 1)) * 640
+    const y = 180 - (value / max) * 150
+    return `${index === 0 ? 'M' : 'L'}${x.toFixed(1)} ${y.toFixed(1)}`
+  }).join(' ')
+  const chartLabels = labels || ['Aug 23', 'Aug 30', 'Sep 06', 'Sep 13', 'Sep 20']
+  return <div className="trend-chart"><div className="y-labels"><span>₹{Math.round(max / 100000)}L</span><span>₹{Math.round(max / 200000)}L</span><span>₹{Math.round(max / 300000)}L</span><span>₹0</span></div><div className="chart-lines"><i /><i /><i /><i /><svg viewBox="0 0 640 190" preserveAspectRatio="none"><path d={path} fill="none" stroke="#2262a3" strokeWidth="2.5" vectorEffect="non-scaling-stroke" /></svg><div className="chart-x">{chartLabels.map((label) => <span key={label}>{label.slice(5) || label}</span>)}</div></div></div>
+}
 
 function OrdersPage({ token, revision, search, onSearch, onSelect, onNotify, onAddOrder, onAddProduct }: { token: string; revision: number; search: string; onSearch: (value: string) => void; onSelect: (order: OrderRecord) => void; onNotify: (message: string) => void; onAddOrder: () => void; onAddProduct: () => void }) {
   const [statusFilter, setStatusFilter] = useState('All')
@@ -497,9 +594,47 @@ function PaymentsPage({ token, revision, onNavigate, onNotify }: { token: string
 function Assistant({ onNavigate, onCreateTask, onNotify }: { onNavigate: (view: View) => void; onCreateTask: () => void; onNotify: (message: string) => void }) { const [response, setResponse] = useState(false); return <><PageHeader eyebrow="OPERATIONS / AI ASSISTANT" title="Operations Assistant" subtitle="Ask about your business or request an operational action." /><div className="assistant-layout"><section className="panel assistant-panel"><div className="assistant-header"><span className="assistant-symbol"><Sparkles size={18} /></span><div><strong>Operations Assistant</strong><small>Connected to your business activity</small></div><Status tone="success">Ready</Status></div><div className="assistant-body">{response ? <div className="assistant-response"><div className="response-label">Finding</div><h2>12 delayed orders</h2><p>Orders placed between September 17 and 19 are beyond their expected delivery window.</p><div className="response-block"><span>Impact</span><strong>Estimated customer impact: High</strong></div><div className="response-block"><span>Recommended action</span><strong>Prioritize 8 orders with the longest delay.</strong></div><div className="assistant-actions"><button className="button primary" onClick={() => onNavigate('orders')}>Review orders</button><button className="button outline" onClick={onCreateTask}>Create tasks</button></div></div> : <div className="assistant-empty"><div className="assistant-empty-icon"><Sparkles size={20} /></div><h2>What would you like to understand?</h2><p>Use the operational context from orders, inventory, payments, and tasks.</p><div className="prompt-grid"><button onClick={() => setResponse(true)}>Which orders need attention today?</button><button onClick={() => onNavigate('inventory')}>Which products should I restock?</button><button onClick={() => onNavigate('payments')}>Show today's failed payments.</button><button onClick={() => onCreateTask()}>Create a task for delayed orders.</button></div></div>}</div><div className="assistant-input"><input placeholder="Ask about orders, inventory, payments..." /><button className="button primary" onClick={() => { setResponse(true); onNotify('Assistant analyzed your operations.') }}>Ask assistant</button></div></section><aside className="assistant-aside"><div className="aside-label">RECENT ASSISTANT WORK</div><div className="recent-ai"><AiHistory title="Delayed order review" time="Today, 10:20 AM" /><AiHistory title="Restock recommendation" time="Yesterday, 4:42 PM" /><AiHistory title="Payment summary" time="Yesterday, 11:08 AM" /></div><div className="guardrail"><ShieldCheck size={17} /><div><strong>Approval required</strong><p>Actions that change your business data always need your confirmation.</p></div></div></aside></div></> }
 function AiHistory({ title, time }: { title: string; time: string }) { return <div className="ai-history"><span><Sparkles size={14} /></span><div><strong>{title}</strong><small>{time}</small></div><ChevronRight size={14} /></div> }
 
-function TasksPage({ onCreate, onNotify }: { onCreate: () => void; onNotify: (message: string) => void }) { return <><PageHeader eyebrow="OPERATIONS / TASKS" title="Tasks" subtitle="Keep the team focused on the work that moves the business forward." action="Create task" onAction={onCreate} /><div className="task-tabs"><button className="selected">All tasks <b>24</b></button><button>My tasks <b>8</b></button><button>Pending <b>14</b></button><button>Completed</button></div><section className="panel table-panel"><div className="table-toolbar"><div className="table-search"><Search size={15} /><input placeholder="Search tasks" /></div><button className="filter-button"><Filter size={15} /> Filter</button></div><div className="data-table task-table"><div className="table-row table-head"><span>Task</span><span>Priority</span><span>Assigned to</span><span>Status</span><span>Due</span><span>Action</span></div>{tasks.map((task) => <div className="table-row table-data" key={task.task}><span className="task-name"><span className={`task-check ${task.status === 'Completed' ? 'done' : ''}`}>{task.status === 'Completed' && <Check size={11} />}</span>{task.task}</span><span><Status tone={task.priority === 'High' ? 'danger' : task.priority === 'Medium' ? 'warning' : 'neutral'}>{task.priority}</Status></span><span>{task.assigned}</span><span><Status tone={task.status === 'Completed' ? 'success' : task.status === 'In progress' ? 'info' : 'neutral'}>{task.status}</Status></span><span>{task.due}</span><button className="row-action" onClick={() => onNotify('Task details opened.')}>View <ChevronRight size={13} /></button></div>)}</div></section></> }
-
-function AnalyticsPage() { return <><PageHeader eyebrow="INSIGHTS / ANALYTICS" title="Analytics" subtitle="Track the metrics that show where your business is heading." /><div className="periods"><button>7 days</button><button className="selected">30 days</button><button>90 days</button><button>Custom</button></div><section className="metric-grid compact"><Metric label="Revenue" value="₹8,42,640" change="12.4%" icon={Wallet} tone="green" /><Metric label="Orders" value="4,982" change="8.2%" icon={ClipboardList} /><Metric label="Average order value" value="₹1,693" change="3.1%" icon={ArrowUpRight} tone="blue" /><Metric label="Payment success" value="98.9%" change="1.4%" icon={Check} tone="green" /></section><div className="overview-grid"><section className="panel chart-panel"><PanelTitle title="Revenue" detail="30 day trend" action="Export" /><div className="chart-legend"><strong>₹8,42,640</strong><span><ArrowUpRight size={13} /> 12.4%</span></div><TrendChart /></section><section className="panel"><PanelTitle title="Business mix" detail="Revenue by category" /><CategoryBar label="Audio" value="32%" width="82%" tone="blue" /><CategoryBar label="Mobile accessories" value="26%" width="67%" tone="green" /><CategoryBar label="Smart devices" value="21%" width="55%" tone="amber" /><CategoryBar label="Wearables" value="14%" width="39%" tone="purple" /><CategoryBar label="Chargers" value="7%" width="23%" tone="red" /></section></div></> }
+function TasksPage({ tasks, onCreate, onToggleComplete, onNotify }: { tasks: TaskRecord[]; onCreate: () => void; onToggleComplete: (id: string) => void; onNotify: (message: string) => void }) {
+  const [filter, setFilter] = useState<'All' | 'Pending' | 'Completed'>('All')
+  const [search, setSearch] = useState('')
+  const filtered = tasks.filter((task) => (filter === 'All' || (filter === 'Completed' ? task.status === 'Completed' : task.status !== 'Completed')) && `${task.task} ${task.assigned}`.toLowerCase().includes(search.toLowerCase()))
+  const pending = tasks.filter((task) => task.status !== 'Completed').length
+  return <><PageHeader eyebrow="OPERATIONS / TASKS" title="Tasks" subtitle="Keep the team focused on the work that moves the business forward." action="Create task" onAction={onCreate} /><div className="task-tabs"><button className={filter === 'All' ? 'selected' : ''} onClick={() => setFilter('All')}>All tasks <b>{tasks.length}</b></button><button className={filter === 'Pending' ? 'selected' : ''} onClick={() => setFilter('Pending')}>Pending <b>{pending}</b></button><button className={filter === 'Completed' ? 'selected' : ''} onClick={() => setFilter('Completed')}>Completed <b>{tasks.length - pending}</b></button></div><section className="panel table-panel"><div className="table-toolbar"><div className="table-search"><Search size={15} /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search tasks" /></div></div><div className="data-table task-table"><div className="table-row table-head"><span>Task</span><span>Priority</span><span>Assigned to</span><span>Status</span><span>Due</span><span>Action</span></div>{filtered.length ? filtered.map((task) => <div className="table-row table-data" key={task.id}><span className="task-name"><button className={`task-check ${task.status === 'Completed' ? 'done' : ''}`} onClick={() => onToggleComplete(task.id)} aria-label={task.status === 'Completed' ? 'Mark task pending' : 'Mark task completed'}>{task.status === 'Completed' && <Check size={11} />}</button>{task.task}</span><span><Status tone={task.priority === 'High' ? 'danger' : task.priority === 'Medium' ? 'warning' : 'neutral'}>{task.priority}</Status></span><span>{task.assigned}</span><span><Status tone={task.status === 'Completed' ? 'success' : task.status === 'In progress' ? 'info' : 'neutral'}>{task.status}</Status></span><span>{task.due}</span><button className="row-action" onClick={() => onNotify(task.notes || 'No task notes.')}>Notes <ChevronRight size={13} /></button></div>) : <div style={{ padding: '32px', textAlign: 'center', color: 'var(--muted)', fontSize: '11px' }}>No tasks match this view.</div>}</div></section></> }
+function AnalyticsPage({ token }: { token: string }) {
+  const [days, setDays] = useState(30)
+  const [summary, setSummary] = useState<DashboardSummary | null>(null)
+  const [orders, setOrders] = useState<ManualOrder[]>([])
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState('')
+  useEffect(() => {
+    let active = true
+    setLoading(true)
+    Promise.all([getDashboardSummary(token, days), getOrders(token)])
+      .then(([dashboard, orderResult]) => { if (active) { setSummary(dashboard.summary); setOrders(orderResult.orders); setError('') } })
+      .catch((requestError) => { if (active) setError(requestError instanceof Error ? requestError.message : 'Could not load analytics.') })
+      .finally(() => { if (active) setLoading(false) })
+    return () => { active = false }
+  }, [token, days])
+  const since = Date.now() - days * 86400000
+  const periodOrders = orders.filter((order) => new Date(order.created_at).getTime() >= since)
+  const successfulOrders = periodOrders.filter((order) => order.status === 'successful')
+  const paymentSuccess = periodOrders.length ? (successfulOrders.length / periodOrders.length) * 100 : 0
+  const revenueByDate = successfulOrders.reduce<Record<string, number>>((result, order) => {
+    const date = order.created_at.slice(0, 10)
+    result[date] = (result[date] || 0) + order.amount
+    return result
+  }, {})
+  const trendDates = Object.keys(revenueByDate).sort()
+  const trendValues = trendDates.map((date) => revenueByDate[date])
+  const productTotals = successfulOrders.reduce<Record<string, number>>((result, order) => {
+    const product = order.items.trim() || 'Unspecified'
+    result[product] = (result[product] || 0) + order.amount
+    return result
+  }, {})
+  const products = Object.entries(productTotals).sort((a, b) => b[1] - a[1]).slice(0, 5)
+  const maxProductRevenue = products[0]?.[1] || 1
+  const totalProductRevenue = products.reduce((total, [, revenue]) => total + revenue, 0)
+  return <><PageHeader eyebrow="INSIGHTS / ANALYTICS" title="Analytics" subtitle="Metrics calculated from the manual orders saved in your workspace." /><div className="periods">{[7, 30, 90].map((period) => <button key={period} className={days === period ? 'selected' : ''} onClick={() => setDays(period)}>{period} days</button>)}</div>{error && <div className="auth-error" role="alert">{error}</div>}<section className="metric-grid compact"><Metric label="Paid revenue" value={`₹${(summary?.manualRevenue ?? 0).toLocaleString('en-IN')}`} detail={loading ? 'Loading...' : `Last ${days} days`} icon={Wallet} tone="green" /><Metric label="Manual orders" value={(summary?.manualOrders ?? 0).toLocaleString('en-IN')} detail={loading ? 'Loading...' : `Last ${days} days`} icon={ClipboardList} /><Metric label="Average order value" value={`₹${(summary?.manualAverageOrderValue ?? 0).toLocaleString('en-IN')}`} detail="Successful manual orders" icon={ArrowUpRight} tone="blue" /><Metric label="Payment success" value={`${paymentSuccess.toFixed(1)}%`} detail={`${successfulOrders.length} paid / ${periodOrders.length} orders`} icon={Check} tone="green" /></section><div className="overview-grid"><section className="panel chart-panel"><PanelTitle title="Paid revenue trend" detail={`${days} day trend`} /><div className="chart-legend"><strong>₹${(summary?.manualRevenue ?? 0).toLocaleString('en-IN')}</strong><span>Manual paid orders</span></div>{trendValues.length ? <TrendChart values={trendValues} labels={trendDates} /> : <div style={{ padding: '48px 24px', textAlign: 'center', color: 'var(--muted)', fontSize: '12px' }}>No paid manual orders in this period.</div>}</section><section className="panel"><PanelTitle title="Paid revenue by product" detail="From successful manual orders" />{products.length ? products.map(([label, revenue], index) => <CategoryBar key={label} label={label} value={`${totalProductRevenue ? ((revenue / totalProductRevenue) * 100).toFixed(1) : '0.0'}%`} width={`${(revenue / maxProductRevenue) * 100}%`} tone={['blue', 'green', 'amber', 'purple', 'red'][index]} />) : <div style={{ padding: '48px 24px', textAlign: 'center', color: 'var(--muted)', fontSize: '12px' }}>No paid product revenue in this period.</div>}</section></div></> }
 function CategoryBar({ label, value, width, tone }: { label: string; value: string; width: string; tone: string }) { return <div className="category-bar"><div><span>{label}</span><b>{value}</b></div><i className={tone} style={{ width }} /></div> }
 function ReportsPage({ onNotify }: { onNotify: (message: string) => void }) {
   const handleDownload = (title: string) => {
@@ -538,7 +673,7 @@ function ReportsPage({ onNotify }: { onNotify: (message: string) => void }) {
   </>
 }
 
-function SettingsPage({ token, theme, session, onToggleTheme, onNotify, onSaveName, onSignOut }: { token: string; theme: 'light' | 'dark'; session: AuthSession; onToggleTheme: () => void; onNotify: (message: string) => void; onSaveName: (name: string) => void; onSignOut: () => void }) {
+function SettingsPage({ token, theme, session, taskAlarmEnabled, onToggleTaskAlarm, onToggleTheme, onNotify, onSaveName, onSignOut }: { token: string; theme: 'light' | 'dark'; session: AuthSession; taskAlarmEnabled: boolean; onToggleTaskAlarm: (enabled: boolean) => void; onToggleTheme: () => void; onNotify: (message: string) => void; onSaveName: (name: string) => void; onSignOut: () => void }) {
   const [name, setName] = useState(session.user.name)
   const [activity, setActivity] = useState<ActivityEvent[]>([])
   useEffect(() => {
@@ -581,6 +716,12 @@ function SettingsPage({ token, theme, session, onToggleTheme, onNotify, onSaveNa
             >
               <Moon size={15} /> Dark Theme
             </button>
+          </div>
+        </label>
+        <label>Incomplete-task alarm
+          <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginTop: '8px' }}>
+            <input type="checkbox" checked={taskAlarmEnabled} onChange={(event) => onToggleTaskAlarm(event.target.checked)} />
+            <span>Play a sound every 24 hours while any task is incomplete.</span>
           </div>
         </label>
         <label>Business name<input defaultValue="Sharma Electronics" readOnly /></label>
@@ -657,6 +798,17 @@ function ProductModal({ token, onClose, onCreated }: { token: string; onClose: (
   return <div className="modal-backdrop" onClick={onClose}><div className="modal" onClick={(event) => event.stopPropagation()}><div className="modal-header"><div><span className="eyebrow">PRODUCT TRACKING</span><h2>Add product</h2></div><button onClick={onClose}><X size={18} /></button></div><form onSubmit={submit}><label>Product name<input value={name} onChange={(event) => setName(event.target.value)} required minLength={2} /></label><p className="muted">Products added here appear as not purchased until a paid manual order uses the same product name.</p>{error && <div className="auth-error" role="alert">{error}</div>}<div className="modal-actions"><button type="button" className="button outline" onClick={onClose}>Cancel</button><button className="button primary" type="submit" disabled={busy}><Check size={15} /> {busy ? 'Saving...' : 'Add product'}</button></div></form></div></div>
 }
 
-function TaskModal({ onClose, onCreate }: { onClose: () => void; onCreate: () => void }) { return <div className="modal-backdrop" onClick={onClose}><div className="modal" onClick={(event) => event.stopPropagation()}><div className="modal-header"><div><span className="eyebrow">NEW TASK</span><h2>Create operational task</h2></div><button onClick={onClose}><X size={18} /></button></div><label>Task title<input defaultValue="Follow up on delayed orders" /></label><label>Assign to<select defaultValue="Operations"><option>Operations</option><option>Inventory</option><option>Finance</option><option>Rahul Kapoor</option></select></label><label>Priority<select defaultValue="High"><option>High</option><option>Medium</option><option>Low</option></select></label><label>Notes<textarea defaultValue="Prioritize the 8 orders with the longest delivery delay." /></label><div className="modal-actions"><button className="button outline" onClick={onClose}>Cancel</button><button className="button primary" onClick={onCreate}><Check size={15} /> Create task</button></div></div></div> }
+function TaskModal({ onClose, onCreate }: { onClose: () => void; onCreate: (task: Omit<TaskRecord, 'id' | 'createdAt' | 'status'>) => void }) {
+  const [task, setTask] = useState('')
+  const [assigned, setAssigned] = useState('Operations')
+  const [priority, setPriority] = useState<'High' | 'Medium' | 'Low'>('High')
+  const [notes, setNotes] = useState('')
+  const [due, setDue] = useState('Today')
+  const submit = (event: React.FormEvent) => {
+    event.preventDefault()
+    onCreate({ task: task.trim(), assigned, priority, notes: notes.trim(), due })
+  }
+  return <div className="modal-backdrop" onClick={onClose}><div className="modal" onClick={(event) => event.stopPropagation()}><div className="modal-header"><div><span className="eyebrow">NEW TASK</span><h2>Create operational task</h2></div><button onClick={onClose}><X size={18} /></button></div><form onSubmit={submit}><label>Task title<input value={task} onChange={(event) => setTask(event.target.value)} required minLength={2} /></label><label>Assign to<select value={assigned} onChange={(event) => setAssigned(event.target.value)}><option>Operations</option><option>Inventory</option><option>Finance</option><option>Rahul Kapoor</option></select></label><label>Priority<select value={priority} onChange={(event) => setPriority(event.target.value as 'High' | 'Medium' | 'Low')}><option>High</option><option>Medium</option><option>Low</option></select></label><label>Due<select value={due} onChange={(event) => setDue(event.target.value)}><option>Today</option><option>Tomorrow</option><option>This week</option></select></label><label>Notes<textarea value={notes} onChange={(event) => setNotes(event.target.value)} /></label><div className="modal-actions"><button type="button" className="button outline" onClick={onClose}>Cancel</button><button className="button primary" type="submit"><Check size={15} /> Create task</button></div></form></div></div>
+}
 
 export default App

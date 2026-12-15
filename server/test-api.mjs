@@ -17,6 +17,12 @@ try {
   const testEmail = `api-test-${Date.now()}@example.com`
   const customer = await fetch(`${base}/api/customers`, { method: 'POST', headers: { ...headers, 'content-type': 'application/json' }, body: JSON.stringify({ name: 'API Test Customer', email: testEmail, segment: 'New' }) }).then((res) => res.json())
   assert.ok(customer.customer.id)
+  const profile = await fetch(`${base}/api/business/profile`, { method: 'PUT', headers: { ...headers, 'content-type': 'application/json' }, body: JSON.stringify({ name: 'API Test Business', category: 'Retail', email: testEmail, phone: '+91 98765 43210', address: 'Test address', website: 'https://example.com', taxId: 'TEST-GST-123' }) }).then((res) => res.json())
+  assert.equal(profile.profile.name, 'API Test Business')
+  const team = await fetch(`${base}/api/team-members`, { method: 'POST', headers: { ...headers, 'content-type': 'application/json' }, body: JSON.stringify({ name: 'API Test Member', email: `team-${Date.now()}@example.com`, role: 'Operations' }) }).then((res) => res.json())
+  assert.equal(team.member.role, 'Operations')
+  const product = await fetch(`${base}/api/products`, { method: 'POST', headers: { ...headers, 'content-type': 'application/json' }, body: JSON.stringify({ name: `API Test Product ${Date.now()}`, quantity: 25 }) }).then((res) => res.json())
+  assert.equal(product.product.quantity, 25)
   const order = await fetch(`${base}/api/orders`, { method: 'POST', headers: { ...headers, 'content-type': 'application/json' }, body: JSON.stringify({ customerName: 'API Test Customer', email: testEmail, items: 'Test product', amount: 1299, quantity: 2, status: 'successful', fulfillment: 'Processing' }) }).then((res) => res.json())
   assert.ok(order.order.id)
   const products = await fetch(`${base}/api/products`, { headers }).then((res) => res.json())

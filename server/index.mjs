@@ -75,7 +75,7 @@ function migrate() {
     CREATE TABLE IF NOT EXISTS merchants (id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id), name TEXT NOT NULL, category TEXT NOT NULL, demo_mode INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS products (id TEXT PRIMARY KEY, merchant_id TEXT NOT NULL REFERENCES merchants(id), name TEXT NOT NULL, category TEXT NOT NULL, price REAL NOT NULL, stock INTEGER NOT NULL, created_at TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS customers (id TEXT PRIMARY KEY, merchant_id TEXT NOT NULL REFERENCES merchants(id), name TEXT NOT NULL, email TEXT NOT NULL, segment TEXT NOT NULL, created_at TEXT NOT NULL, source TEXT NOT NULL DEFAULT 'seeded');
-    CREATE TABLE IF NOT EXISTS manual_products (id TEXT PRIMARY KEY, merchant_id TEXT NOT NULL REFERENCES merchants(id), name TEXT NOT NULL, created_at TEXT NOT NULL, UNIQUE(merchant_id, name));
+    CREATE TABLE IF NOT EXISTS manual_products (id TEXT PRIMARY KEY, merchant_id TEXT NOT NULL REFERENCES merchants(id), name TEXT NOT NULL, quantity INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL, UNIQUE(merchant_id, name));
     CREATE TABLE IF NOT EXISTS manual_orders (id TEXT PRIMARY KEY, merchant_id TEXT NOT NULL REFERENCES merchants(id), customer_id TEXT NOT NULL REFERENCES customers(id), customer_name TEXT NOT NULL, email TEXT NOT NULL, items TEXT NOT NULL, amount REAL NOT NULL, quantity INTEGER NOT NULL, status TEXT NOT NULL, fulfillment TEXT NOT NULL, created_at TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS transactions (id TEXT PRIMARY KEY, merchant_id TEXT NOT NULL REFERENCES merchants(id), product_id TEXT NOT NULL REFERENCES products(id), customer_id TEXT NOT NULL REFERENCES customers(id), amount REAL NOT NULL, quantity INTEGER NOT NULL, status TEXT NOT NULL, transaction_date TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS ai_conversations (id TEXT PRIMARY KEY, merchant_id TEXT NOT NULL REFERENCES merchants(id), created_at TEXT NOT NULL);
@@ -86,6 +86,7 @@ function migrate() {
     CREATE TABLE IF NOT EXISTS reports (id TEXT PRIMARY KEY, merchant_id TEXT NOT NULL REFERENCES merchants(id), title TEXT NOT NULL, content_json TEXT NOT NULL, created_at TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS activity_logs (id TEXT PRIMARY KEY, merchant_id TEXT NOT NULL REFERENCES merchants(id), event_type TEXT NOT NULL, description TEXT NOT NULL, status TEXT NOT NULL, related_action_id TEXT, metadata_json TEXT NOT NULL, created_at TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS settings (merchant_id TEXT PRIMARY KEY REFERENCES merchants(id), language TEXT NOT NULL DEFAULT 'English', require_approval INTEGER NOT NULL DEFAULT 1, briefing_enabled INTEGER NOT NULL DEFAULT 1);
+    CREATE TABLE IF NOT EXISTS team_members (id TEXT PRIMARY KEY, merchant_id TEXT NOT NULL REFERENCES merchants(id), name TEXT NOT NULL, email TEXT NOT NULL, role TEXT NOT NULL, created_at TEXT NOT NULL, UNIQUE(merchant_id, email));
     CREATE INDEX IF NOT EXISTS idx_transactions_merchant_date ON transactions(merchant_id, transaction_date);
     CREATE INDEX IF NOT EXISTS idx_transactions_product ON transactions(product_id);
     CREATE INDEX IF NOT EXISTS idx_activity_merchant_date ON activity_logs(merchant_id, created_at);
@@ -93,13 +94,21 @@ function migrate() {
   `)
   const customerColumns = db.prepare('PRAGMA table_info(customers)').all().map((column) => column.name)
   if (!customerColumns.includes('source')) db.exec(`ALTER TABLE customers ADD COLUMN source TEXT NOT NULL DEFAULT 'seeded'`)
+  const merchantColumns = db.prepare('PRAGMA table_info(merchants)').all().map((column) => column.name)
+  if (!merchantColumns.includes('email')) db.exec(`ALTER TABLE merchants ADD COLUMN email TEXT NOT NULL DEFAULT ''`)
+  if (!merchantColumns.includes('phone')) db.exec(`ALTER TABLE merchants ADD COLUMN phone TEXT NOT NULL DEFAULT ''`)
+  if (!merchantColumns.includes('address')) db.exec(`ALTER TABLE merchants ADD COLUMN address TEXT NOT NULL DEFAULT ''`)
+  if (!merchantColumns.includes('website')) db.exec(`ALTER TABLE merchants ADD COLUMN website TEXT NOT NULL DEFAULT ''`)
+  if (!merchantColumns.includes('tax_id')) db.exec(`ALTER TABLE merchants ADD COLUMN tax_id TEXT NOT NULL DEFAULT ''`)
+  const productColumns = db.prepare('PRAGMA table_info(manual_products)').all().map((column) => column.name)
+  if (!productColumns.includes('quantity')) db.exec(`ALTER TABLE manual_products ADD COLUMN quantity INTEGER NOT NULL DEFAULT 0`)
 }
 
 function seed() {
   if (db.prepare('SELECT COUNT(*) AS count FROM users').get().count > 0) return
   const userId = randomUUID(); const merchantId = randomUUID(); const created = now()
   db.prepare('INSERT INTO users VALUES (?, ?, ?, ?, ?)').run(userId, 'Arjun Kapoor', 'demo@merchantops.ai', bcrypt.hashSync('demo1234', 10), created)
-  db.prepare('INSERT INTO merchants VALUES (?, ?, ?, ?, ?, ?)').run(merchantId, userId, 'Sharma Electronics', 'Electronics', 1, created)
+  db.prepare('INSERT INTO merchants (id, user_id, name, category, demo_mode, created_at) VALUES (?, ?, ?, ?, ?, ?)').run(merchantId, userId, 'Sharma Electronics', 'Electronics', 1, created)
   db.prepare('INSERT INTO settings VALUES (?, ?, ?, ?)').run(merchantId, 'English', 1, 1)
   const categories = ['Mobile Accessories', 'Audio', 'Smart Devices', 'Chargers', 'Wearables']
   const productNames = ['AirBeat Pro Earbuds', 'VoltCharge 65W', 'SmartFit Band 2', 'PocketPower 10K', 'ClearView Screen Guard', 'MagSafe Flex Stand', 'SoundPod Mini', 'Nova Smart Plug', 'Type-C Fast Cable', 'ChargeHub 4-Port', 'WatchLoop Active', 'AirBeat Lite', 'GripCase Armor', 'PixelBeam Lamp', 'HomeSense Hub', 'VoltCharge Mini', 'FlexiTripod', 'BassBoost Speaker', 'ShieldGlass Pro', 'SmartTag Finder', 'PowerDock Duo', 'DeskMate Organizer']
@@ -151,10 +160,41 @@ migrate(); seed()
 await persistDatabase()
 
 app.get('/api/health', (_req, res) => res.json({ status: 'ok', mode: 'demo', timestamp: now() }))
-app.post('/api/auth/register', asyncRoute(async (req, res) => { const input = z.object({ name: z.string().min(2), email: z.string().email(), password: z.string().min(8) }).parse(req.body); if (db.prepare('SELECT id FROM users WHERE email = ?').get(input.email)) return res.status(409).json({ error: 'An account with that email already exists.' }); const userId = randomUUID(); const merchantId = randomUUID(); const created = now(); db.prepare('INSERT INTO users VALUES (?, ?, ?, ?, ?)').run(userId, input.name, input.email, await bcrypt.hash(input.password, 10), created); db.prepare('INSERT INTO merchants VALUES (?, ?, ?, ?, ?, ?)').run(merchantId, userId, `${input.name}'s business`, 'Retail', 1, created); db.prepare('INSERT INTO settings VALUES (?, ?, ?, ?)').run(merchantId, 'English', 1, 1); logActivity(merchantId, 'auth.registered', 'Merchant account created.', 'completed'); const user = { id: userId, name: input.name, email: input.email }; res.status(201).json({ user, token: tokenFor(user) }) }))
+app.post('/api/auth/register', asyncRoute(async (req, res) => { const input = z.object({ name: z.string().min(2), email: z.string().email(), password: z.string().min(8) }).parse(req.body); if (db.prepare('SELECT id FROM users WHERE email = ?').get(input.email)) return res.status(409).json({ error: 'An account with that email already exists.' }); const userId = randomUUID(); const merchantId = randomUUID(); const created = now(); db.prepare('INSERT INTO users VALUES (?, ?, ?, ?, ?)').run(userId, input.name, input.email, await bcrypt.hash(input.password, 10), created); db.prepare('INSERT INTO merchants (id, user_id, name, category, demo_mode, created_at) VALUES (?, ?, ?, ?, ?, ?)').run(merchantId, userId, `${input.name}'s business`, 'Retail', 1, created); db.prepare('INSERT INTO settings VALUES (?, ?, ?, ?)').run(merchantId, 'English', 1, 1); logActivity(merchantId, 'auth.registered', 'Merchant account created.', 'completed'); const user = { id: userId, name: input.name, email: input.email }; res.status(201).json({ user, token: tokenFor(user) }) }))
 app.post('/api/auth/login', asyncRoute(async (req, res) => { const input = z.object({ email: z.string().email(), password: z.string() }).parse(req.body); const record = db.prepare('SELECT * FROM users WHERE email = ?').get(input.email); if (!record || !(await bcrypt.compare(input.password, record.password_hash))) return res.status(401).json({ error: 'Email or password is incorrect.' }); const user = { id: record.id, name: record.name, email: record.email }; res.json({ user, token: tokenFor(user) }) }))
 app.get('/api/auth/me', auth, requireMerchant, (req, res) => res.json({ user: db.prepare('SELECT id, name, email, created_at FROM users WHERE id = ?').get(req.user.sub), merchant: req.merchant }))
 app.post('/api/demo/enter', (req, res) => { const record = db.prepare('SELECT * FROM users WHERE email = ?').get('demo@merchantops.ai'); const user = { id: record.id, name: record.name, email: record.email }; logActivity(req.body?.merchantId || db.prepare('SELECT id FROM merchants WHERE user_id = ?').get(record.id).id, 'auth.demo_entered', 'Merchant entered Demo Mode.', 'completed'); res.json({ user, token: tokenFor(user), mode: 'demo' }) })
+
+app.get('/api/business/profile', auth, requireMerchant, (req, res) => {
+  const merchant = db.prepare('SELECT id, name, category, email, phone, address, website, tax_id, created_at FROM merchants WHERE id = ?').get(req.merchant.id)
+  res.json({ profile: merchant })
+})
+app.put('/api/business/profile', auth, requireMerchant, (req, res) => {
+  const input = z.object({
+    name: z.string().trim().min(2),
+    category: z.string().trim().min(2),
+    email: z.string().email(),
+    phone: z.string().trim().max(30),
+    address: z.string().trim().max(300),
+    website: z.string().trim().max(200),
+    taxId: z.string().trim().max(80),
+  }).parse(req.body)
+  db.prepare('UPDATE merchants SET name = ?, category = ?, email = ?, phone = ?, address = ?, website = ?, tax_id = ? WHERE id = ?')
+    .run(input.name, input.category, input.email, input.phone, input.address, input.website, input.taxId, req.merchant.id)
+  logActivity(req.merchant.id, 'business.profile_updated', `Business profile updated: ${input.name}`, 'completed')
+  res.json({ profile: { id: req.merchant.id, name: input.name, category: input.category, email: input.email, phone: input.phone, address: input.address, website: input.website, tax_id: input.taxId } })
+})
+
+app.get('/api/team-members', auth, requireMerchant, (req, res) => res.json({ members: db.prepare('SELECT id, name, email, role, created_at FROM team_members WHERE merchant_id = ? ORDER BY created_at DESC').all(req.merchant.id) }))
+app.post('/api/team-members', auth, requireMerchant, (req, res) => {
+  const input = z.object({ name: z.string().trim().min(2), email: z.string().email(), role: z.enum(['Owner', 'Administrator', 'Operations', 'Inventory', 'Finance', 'Viewer']) }).parse(req.body)
+  const existing = db.prepare('SELECT id FROM team_members WHERE merchant_id = ? AND email = ?').get(req.merchant.id, input.email)
+  if (existing) return res.status(409).json({ error: 'A team member with that email already exists.' })
+  const id = randomUUID(); const created = now()
+  db.prepare('INSERT INTO team_members VALUES (?, ?, ?, ?, ?, ?)').run(id, req.merchant.id, input.name, input.email, input.role, created)
+  logActivity(req.merchant.id, 'team.member_added', `${input.name} was assigned the ${input.role} role.`, 'completed')
+  res.status(201).json({ member: { id, name: input.name, email: input.email, role: input.role, created_at: created } })
+})
 
 app.get('/api/dashboard/summary', auth, requireMerchant, (req, res) => res.json({ merchant: req.merchant, summary: summary(req.merchant.id, Number(req.query.days) || 30), alerts: db.prepare('SELECT id, type, title, detail, severity, status, created_at FROM insights WHERE merchant_id = ? ORDER BY created_at DESC').all(req.merchant.id) }))
 app.get('/api/dashboard/trends', auth, requireMerchant, (req, res) => { const days = clamp(Number(req.query.days) || 30, 7, 90); const since = new Date(Date.now() - days * 86400000).toISOString(); const trends = db.prepare(`SELECT substr(transaction_date, 1, 10) AS date, ROUND(SUM(amount)) AS revenue, COUNT(*) AS orders FROM transactions WHERE merchant_id = ? AND status = 'successful' AND transaction_date >= ? GROUP BY date ORDER BY date`).all(req.merchant.id, since); res.json({ days, trends }) })
@@ -169,15 +209,15 @@ app.post('/api/customers', auth, requireMerchant, (req, res) => {
   res.status(201).json({ customer: { id, name: input.name, email: input.email, segment: input.segment, created_at: created } })
 })
 app.get('/api/orders', auth, requireMerchant, (req, res) => res.json({ orders: db.prepare('SELECT id, customer_name, email, items, amount, quantity, status, fulfillment, created_at FROM manual_orders WHERE merchant_id = ? ORDER BY created_at DESC').all(req.merchant.id) }))
-app.get('/api/products', auth, requireMerchant, (req, res) => res.json({ products: db.prepare(`SELECT p.id, p.name, p.created_at, COALESCE(SUM(CASE WHEN o.status = 'successful' THEN o.quantity ELSE 0 END),0) AS units_purchased, COUNT(CASE WHEN o.status = 'successful' THEN 1 END) AS purchase_orders FROM manual_products p LEFT JOIN manual_orders o ON o.merchant_id = p.merchant_id AND LOWER(o.items) = LOWER(p.name) WHERE p.merchant_id = ? GROUP BY p.id ORDER BY units_purchased DESC, p.name`).all(req.merchant.id) }))
+app.get('/api/products', auth, requireMerchant, (req, res) => res.json({ products: db.prepare(`SELECT p.id, p.name, p.quantity, p.created_at, COALESCE(SUM(CASE WHEN o.status = 'successful' THEN o.quantity ELSE 0 END),0) AS units_purchased, COUNT(CASE WHEN o.status = 'successful' THEN 1 END) AS purchase_orders FROM manual_products p LEFT JOIN manual_orders o ON o.merchant_id = p.merchant_id AND LOWER(o.items) = LOWER(p.name) WHERE p.merchant_id = ? GROUP BY p.id ORDER BY units_purchased DESC, p.name`).all(req.merchant.id) }))
 app.post('/api/products', auth, requireMerchant, (req, res) => {
-  const input = z.object({ name: z.string().trim().min(2) }).parse(req.body)
+  const input = z.object({ name: z.string().trim().min(2), quantity: z.number().int().nonnegative().default(0) }).parse(req.body)
   const existing = db.prepare('SELECT id, name, created_at FROM manual_products WHERE merchant_id = ? AND LOWER(name) = LOWER(?)').get(req.merchant.id, input.name)
   if (existing) return res.status(409).json({ error: 'A product with that name already exists.' })
   const id = randomUUID(); const created = now()
-  db.prepare('INSERT INTO manual_products VALUES (?, ?, ?, ?)').run(id, req.merchant.id, input.name, created)
+  db.prepare('INSERT INTO manual_products (id, merchant_id, name, quantity, created_at) VALUES (?, ?, ?, ?, ?)').run(id, req.merchant.id, input.name, input.quantity, created)
   logActivity(req.merchant.id, 'product.created', `Product added manually: ${input.name}`, 'completed', null, { productId: id })
-  res.status(201).json({ product: { id, name: input.name, created_at: created, units_purchased: 0, purchase_orders: 0 } })
+  res.status(201).json({ product: { id, name: input.name, quantity: input.quantity, created_at: created, units_purchased: 0, purchase_orders: 0 } })
 })
 app.post('/api/orders', auth, requireMerchant, (req, res) => {
   const input = z.object({ customerName: z.string().trim().min(2), email: z.string().email(), items: z.string().trim().min(2), amount: z.number().positive(), quantity: z.number().int().positive().default(1), status: z.enum(['successful', 'failed']).default('successful'), fulfillment: z.enum(['Processing', 'Shipped', 'Delivered']).default('Processing') }).parse(req.body)
@@ -188,7 +228,7 @@ app.post('/api/orders', auth, requireMerchant, (req, res) => {
     customer = { id: customerId }
   }
   const id = randomUUID(); const created = now()
-  db.prepare('INSERT OR IGNORE INTO manual_products (id, merchant_id, name, created_at) VALUES (?, ?, ?, ?)').run(randomUUID(), req.merchant.id, input.items, created)
+  db.prepare('INSERT OR IGNORE INTO manual_products (id, merchant_id, name, quantity, created_at) VALUES (?, ?, ?, ?, ?)').run(randomUUID(), req.merchant.id, input.items, 0, created)
   db.prepare('INSERT INTO manual_orders VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run(id, req.merchant.id, customer.id, input.customerName, input.email, input.items, input.amount, input.quantity, input.status, input.fulfillment, created)
   logActivity(req.merchant.id, 'order.created', `Order added manually: ${input.items} for ${input.customerName}`, 'completed', null, { orderId: id, amount: input.amount, status: input.status })
   res.status(201).json({ order: { id, customer_name: input.customerName, email: input.email, items: input.items, amount: input.amount, quantity: input.quantity, status: input.status, fulfillment: input.fulfillment, created_at: created } })

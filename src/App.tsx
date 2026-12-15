@@ -6,7 +6,7 @@ import {
   Sparkles, Sun, Truck, UserRound, Users, Wallet, X, ArrowDownRight, ArrowUpRight,
 } from 'lucide-react'
 import './App.css'
-import { approveAction, askAssistant, createCustomer, createOrder, createProduct, createRecoveryAction, enterDemoMode, executeAction, getActivity, getCustomers, getDashboardSummary, getOrders, getProducts, login, register, type ActivityEvent, type AuthSession, type DashboardSummary, type ManualOrder, type ManualProduct } from './services/api'
+import { approveAction, askAssistant, createCustomer, createOrder, createProduct, createRecoveryAction, enterDemoMode, executeAction, getActivity, getBusinessProfile, getCustomers, getDashboardSummary, getOrders, getProducts, getTeamMembers, login, register, updateBusinessProfile, createTeamMember, type ActivityEvent, type AuthSession, type DashboardSummary, type ManualOrder, type ManualProduct, type TeamMember } from './services/api'
 import { exportInventoryCSV, exportOrdersCSV, exportPaymentsCSV } from './utils/export'
 
 type View = 'overview' | 'orders' | 'inventory' | 'customers' | 'payments' | 'ai' | 'tasks' | 'analytics' | 'reports' | 'settings'
@@ -253,7 +253,7 @@ function App() {
       <div className="content-area">
         {view === 'overview' && <Overview userName={session.user.name} summary={summary} now={now} onNavigate={navigate} onAddOrder={() => setShowOrderModal(true)} onNotify={notify} />}
         {view === 'orders' && <OrdersPage token={token} revision={dataRevision} search={search} onSearch={setSearch} onSelect={setSelectedOrder} onNotify={notify} onAddOrder={() => setShowOrderModal(true)} onAddProduct={() => setShowProductModal(true)} />}
-        {view === 'inventory' && <InventoryPage onCreateTask={() => setShowTaskModal(true)} onNotify={notify} />}
+        {view === 'inventory' && <InventoryPage token={token} revision={dataRevision} onCreateTask={() => setShowTaskModal(true)} onAddProduct={() => setShowProductModal(true)} onNotify={notify} />}
         {view === 'customers' && <CustomersPage token={token} revision={dataRevision} onSelect={setSelectedCustomer} onNotify={notify} onAddCustomer={() => setShowCustomerModal(true)} />}
         {view === 'payments' && <PaymentsPage token={token} revision={dataRevision} onNavigate={navigate} onNotify={notify} />}
         {view === 'ai' && <ConnectedAssistant token={token} onNavigate={navigate} onCreateTask={() => setShowTaskModal(true)} onNotify={notify} />}
@@ -436,65 +436,60 @@ function OrdersPage({ token, revision, search, onSearch, onSelect, onNotify, onA
   </>
 }
 
-function InventoryPage({ onCreateTask, onNotify }: { onCreateTask: () => void; onNotify: (message: string) => void }) {
+function InventoryPage({ token, revision, onCreateTask, onAddProduct, onNotify }: { token: string; revision: number; onCreateTask: () => void; onAddProduct: () => void; onNotify: (message: string) => void }) {
+  const [products, setProducts] = useState<ManualProduct[]>([])
   const [search, setSearch] = useState('')
-  const [statusFilter, setStatusFilter] = useState('All')
-  const statusOptions = ['All', 'Healthy', 'Low stock', 'Critical', 'Out of stock']
+  useEffect(() => {
+    let active = true
+    getProducts(token).then(({ products: records }) => { if (active) setProducts(records) }).catch(() => { if (active) onNotify('Could not load saved inventory.') })
+    return () => { active = false }
+  }, [token, revision])
 
-  const filtered = inventory.filter((item) => {
-    const matchesSearch = `${item.product} ${item.sku} ${item.action}`.toLowerCase().includes(search.toLowerCase())
-    const matchesStatus = statusFilter === 'All' || item.status.toLowerCase() === statusFilter.toLowerCase()
-    return matchesSearch && matchesStatus
-  })
+  const filtered = products.filter((product) => `${product.name}`.toLowerCase().includes(search.toLowerCase()))
+  const totalQuantity = products.reduce((total, product) => total + product.quantity, 0)
+  const purchasedUnits = products.reduce((total, product) => total + product.units_purchased, 0)
+  const outOfStock = products.filter((product) => product.quantity === 0).length
 
   const handleExport = () => {
-    exportInventoryCSV(filtered)
-    onNotify(`Exported ${filtered.length} inventory products as CSV.`)
+    exportInventoryCSV(filtered.map((product) => ({
+      product: product.name,
+      sku: product.id.slice(0, 8).toUpperCase(),
+      stock: `${product.quantity} units`,
+      velocity: `${product.units_purchased} sold`,
+      status: product.quantity === 0 ? 'Out of stock' : product.quantity < 10 ? 'Low stock' : 'Healthy',
+      action: product.quantity === 0 ? 'Add stock' : product.quantity < 10 ? 'Restock soon' : 'No action needed',
+      tone: product.quantity === 0 ? 'danger' : product.quantity < 10 ? 'warning' : 'success',
+    })))
+    onNotify(`Exported ${filtered.length} inventory product${filtered.length === 1 ? '' : 's'} as CSV.`)
   }
 
   return <>
-    <PageHeader eyebrow="OPERATIONS / INVENTORY" title="Inventory" subtitle="Know what is moving, what is stuck, and what needs replenishing." action="Export inventory" onAction={handleExport} />
+    <PageHeader eyebrow="OPERATIONS / INVENTORY" title="Inventory" subtitle="Track products and quantities entered in your workspace." action="Export inventory" onAction={handleExport} />
     <section className="metric-grid compact">
-      <Metric label="Total products" value="248" detail="Across 5 categories" icon={Package} selected={statusFilter === 'All'} onClick={() => setStatusFilter('All')} />
-      <Metric label="Low stock" value="18" detail="Click to filter" icon={AlertCircle} tone="amber" selected={statusFilter === 'Low stock'} onClick={() => setStatusFilter(statusFilter === 'Low stock' ? 'All' : 'Low stock')} />
-      <Metric label="Critical" value="6" detail="Urgent attention" icon={Boxes} tone="red" selected={statusFilter === 'Critical'} onClick={() => setStatusFilter(statusFilter === 'Critical' ? 'All' : 'Critical')} />
-      <Metric label="Out of stock" value="4" detail="2 fast-moving" icon={ArrowUpRight} tone="red" selected={statusFilter === 'Out of stock'} onClick={() => setStatusFilter(statusFilter === 'Out of stock' ? 'All' : 'Out of stock')} />
+      <Metric label="Total products" value={products.length.toLocaleString('en-IN')} detail="Saved manual products" icon={Package} />
+      <Metric label="Total quantity" value={totalQuantity.toLocaleString('en-IN')} detail="Units currently on hand" icon={Boxes} tone="blue" />
+      <Metric label="Purchased units" value={purchasedUnits.toLocaleString('en-IN')} detail="From paid manual orders" icon={Truck} tone="green" />
+      <Metric label="Out of stock" value={outOfStock.toLocaleString('en-IN')} detail="Products with zero quantity" icon={AlertCircle} tone="red" />
     </section>
-    <div className="overview-grid inventory-grid">
-      <section className="panel"><PanelTitle title="Inventory trend" detail="Units sold vs. restocked" action="Last 30 days" /><TrendChart /></section>
-      <section className="panel stock-summary">
-        <PanelTitle title="Stock health" detail="248 products" />
-        <div className="stock-ring"><strong>82%</strong><span>Healthy stock</span></div>
-        <div className="stock-breakdown">
-          <span style={{ cursor: 'pointer' }} onClick={() => setStatusFilter('Healthy')}><i className="green-dot" /> Healthy <b>204</b></span>
-          <span style={{ cursor: 'pointer' }} onClick={() => setStatusFilter('Low stock')}><i className="amber-dot" /> Low stock <b>18</b></span>
-          <span style={{ cursor: 'pointer' }} onClick={() => setStatusFilter('Critical')}><i className="red-dot" /> Critical <b>26</b></span>
-        </div>
-      </section>
-    </div>
     <section className="panel table-panel">
       <div className="table-toolbar">
-        <div className="table-search"><Search size={15} /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search product or SKU..." /></div>
-        <div className="filter-pills">
-          {statusOptions.map((status) => (
-            <button key={status} className={`pill-button ${statusFilter === status ? 'active' : ''}`} onClick={() => setStatusFilter(status)}>{status}</button>
-          ))}
-        </div>
+        <div className="table-search"><Search size={15} /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search inventory products..." /></div>
         <button className="filter-button" onClick={handleExport}><Download size={15} /> Export CSV</button>
-        <button className="button primary" style={{ marginLeft: 'auto', padding: '6px 12px' }} onClick={onCreateTask}><Plus size={14} /> Create task</button>
+        <button className="button outline" style={{ marginLeft: 'auto', padding: '6px 12px' }} onClick={onCreateTask}><Plus size={14} /> Create task</button>
+        <button className="button primary" style={{ padding: '6px 12px' }} onClick={onAddProduct}><Plus size={14} /> Add product</button>
       </div>
       <div className="data-table inventory-table">
-        <div className="table-row table-head"><span>Product</span><span>SKU</span><span>Stock</span><span>Sales velocity</span><span>Status</span><span>Recommended action</span></div>
-        {filtered.length ? filtered.map((item) => (
-          <div className="table-row table-data" key={item.sku}>
-            <span className="product-name"><span className="product-icon"><Package size={15} /></span>{item.product}</span>
-            <span className="muted">{item.sku}</span>
-            <span>{item.stock}</span>
-            <span>{item.velocity}</span>
-            <span><Status tone={item.tone}>{item.status}</Status></span>
-            <span className="recommended">{item.action}</span>
+        <div className="table-row table-head"><span>Product</span><span>Quantity on hand</span><span>Purchased units</span><span>Paid orders</span><span>Stock status</span><span>Added</span></div>
+        {filtered.length ? filtered.map((product) => (
+          <div className="table-row table-data" key={product.id}>
+            <span className="product-name"><span className="product-icon"><Package size={15} /></span>{product.name}</span>
+            <span><strong>{product.quantity.toLocaleString('en-IN')}</strong> units</span>
+            <span>{product.units_purchased.toLocaleString('en-IN')}</span>
+            <span>{product.purchase_orders.toLocaleString('en-IN')}</span>
+            <span><Status tone={product.quantity === 0 ? 'danger' : product.quantity < 10 ? 'warning' : 'success'}>{product.quantity === 0 ? 'Out of stock' : product.quantity < 10 ? 'Low stock' : 'In stock'}</Status></span>
+            <span>{new Date(product.created_at).toLocaleDateString()}</span>
           </div>
-        )) : <div style={{ padding: '32px', textAlign: 'center', color: 'var(--muted)', fontSize: '11px' }}>No inventory products matching filters. <button style={{ marginLeft: '10px', background: 'transparent', border: 0, color: 'var(--blue)', fontWeight: 600 }} onClick={() => { setSearch(''); setStatusFilter('All') }}>Reset</button></div>}
+        )) : <div style={{ padding: '32px', textAlign: 'center', color: 'var(--muted)', fontSize: '11px' }}>{products.length ? 'No inventory products match your search.' : 'No products added yet. Add a product and its starting quantity.'}</div>}
       </div>
     </section>
   </>
@@ -674,69 +669,165 @@ function ReportsPage({ onNotify }: { onNotify: (message: string) => void }) {
 }
 
 function SettingsPage({ token, theme, session, taskAlarmEnabled, onToggleTaskAlarm, onToggleTheme, onNotify, onSaveName, onSignOut }: { token: string; theme: 'light' | 'dark'; session: AuthSession; taskAlarmEnabled: boolean; onToggleTaskAlarm: (enabled: boolean) => void; onToggleTheme: () => void; onNotify: (message: string) => void; onSaveName: (name: string) => void; onSignOut: () => void }) {
+  type SettingsSection = 'profile' | 'team' | 'roles' | 'notifications' | 'integrations' | 'ai' | 'billing'
+  const [activeSection, setActiveSection] = useState<SettingsSection>('profile')
   const [name, setName] = useState(session.user.name)
   const [activity, setActivity] = useState<ActivityEvent[]>([])
+  const [profileDraft, setProfileDraft] = useState({ name: '', category: 'Retail', email: '', phone: '', address: '', website: '', taxId: '' })
+  const [teamMembers, setTeamMembers] = useState<TeamMember[]>([])
+  const [memberName, setMemberName] = useState('')
+  const [memberEmail, setMemberEmail] = useState('')
+  const [memberRole, setMemberRole] = useState<TeamMember['role']>('Operations')
+  const [saving, setSaving] = useState(false)
+  const [emailDigest, setEmailDigest] = useState(() => localStorage.getItem('merchantops.emailDigest') === 'true')
+  const [weeklySummary, setWeeklySummary] = useState(() => localStorage.getItem('merchantops.weeklySummary') !== 'false')
+  const [approvalRequired, setApprovalRequired] = useState(() => localStorage.getItem('merchantops.approvalRequired') !== 'false')
+  const [dailyBriefing, setDailyBriefing] = useState(() => localStorage.getItem('merchantops.dailyBriefing') !== 'false')
+
   useEffect(() => {
     let active = true
-    getActivity(token).then(({ activity: records }) => { if (active) setActivity(records) }).catch(() => { if (active) onNotify('Could not load workspace activity.') })
+    Promise.all([getActivity(token), getBusinessProfile(token), getTeamMembers(token)])
+      .then(([activityResult, profileResult, teamResult]) => {
+        if (!active) return
+        setActivity(activityResult.activity)
+        setProfileDraft({
+          name: profileResult.profile.name,
+          category: profileResult.profile.category,
+          email: profileResult.profile.email,
+          phone: profileResult.profile.phone,
+          address: profileResult.profile.address,
+          website: profileResult.profile.website,
+          taxId: profileResult.profile.tax_id,
+        })
+        setTeamMembers(teamResult.members)
+      })
+      .catch(() => { if (active) onNotify('Could not load all workspace settings.') })
     return () => { active = false }
   }, [token])
+
+  const saveBusinessProfile = async () => {
+    if (!profileDraft.name.trim() || !profileDraft.email.trim()) {
+      onNotify('Business name and email are required.')
+      return
+    }
+    setSaving(true)
+    try {
+      await updateBusinessProfile(token, profileDraft)
+      onNotify('Business profile saved.')
+    } catch (error) {
+      onNotify(error instanceof Error ? error.message : 'Could not save business profile.')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const addTeamMember = async (event: React.FormEvent) => {
+    event.preventDefault()
+    setSaving(true)
+    try {
+      const result = await createTeamMember(token, { name: memberName, email: memberEmail, role: memberRole })
+      setTeamMembers((members) => [result.member, ...members])
+      setMemberName('')
+      setMemberEmail('')
+      onNotify(`${result.member.name} was assigned the ${result.member.role} role.`)
+    } catch (error) {
+      onNotify(error instanceof Error ? error.message : 'Could not add team member.')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const savePreference = (key: string, value: boolean, setter: (value: boolean) => void) => {
+    setter(value)
+    localStorage.setItem(key, String(value))
+    onNotify('Preference saved.')
+  }
+
+  const navItems: Array<{ id: SettingsSection; label: string }> = [
+    { id: 'profile', label: 'Business profile' },
+    { id: 'team', label: 'Team members' },
+    { id: 'roles', label: 'Roles & permissions' },
+    { id: 'notifications', label: 'Notifications' },
+    { id: 'integrations', label: 'Integrations' },
+    { id: 'ai', label: 'AI preferences' },
+    { id: 'billing', label: 'Billing' },
+  ]
+
+  const teamForm = <form onSubmit={addTeamMember}>
+    <div className="overview-grid">
+      <label>Person's name<input value={memberName} onChange={(event) => setMemberName(event.target.value)} required minLength={2} /></label>
+      <label>Email address<input type="email" value={memberEmail} onChange={(event) => setMemberEmail(event.target.value)} required /></label>
+    </div>
+    <label>Role<select value={memberRole} onChange={(event) => setMemberRole(event.target.value as TeamMember['role'])}><option>Administrator</option><option>Operations</option><option>Inventory</option><option>Finance</option><option>Viewer</option></select></label>
+    <button className="button primary" type="submit" disabled={saving}>{saving ? 'Saving...' : 'Assign role'}</button>
+  </form>
+
   return <>
-    <PageHeader eyebrow="WORKSPACE / SETTINGS" title="Settings" subtitle="Manage your business workspace, team, and operational preferences." />
+    <PageHeader eyebrow="WORKSPACE / SETTINGS" title="Settings" subtitle="Manage your business profile, team access, and workspace preferences." />
     <div className="settings-layout">
-      <nav className="settings-nav">
-        <button className="selected">Business profile</button>
-        <button onClick={() => onNotify('Team members configuration synced.')}>Team members</button>
-        <button onClick={() => onNotify('Roles and permissions synced.')}>Roles & permissions</button>
-        <button onClick={() => onNotify('Notifications preferences updated.')}>Notifications</button>
-        <button onClick={() => onNotify('Integrations active.')}>Integrations</button>
-        <button onClick={() => onNotify('AI preferences updated.')}>AI preferences</button>
-        <button onClick={() => onNotify('Billing details loaded.')}>Billing</button>
-      </nav>
+      <nav className="settings-nav">{navItems.map((item) => <button key={item.id} className={activeSection === item.id ? 'selected' : ''} onClick={() => setActiveSection(item.id)}>{item.label}</button>)}</nav>
       <section className="panel settings-form">
-        <h2>Account profile & preferences</h2>
-        <p>Update your name and interface appearance.</p>
-        <label>Your name<input value={name} onChange={(event) => setName(event.target.value)} required minLength={2} /></label>
-        <label>Email address<input value={session.user.email} readOnly /></label>
-        <button className="button primary" onClick={() => { const cleanName = name.trim(); if (cleanName.length < 2) { onNotify('Enter a name with at least 2 characters.'); return } setName(cleanName); onSaveName(cleanName) }}>Save profile</button>
-        <button className="button outline" style={{ marginTop: '10px' }} onClick={onSignOut}>Log out</button>
-        <label>Theme preference
-          <div style={{ display: 'flex', gap: '10px', marginTop: '8px' }}>
-            <button
-              type="button"
-              className={`button ${theme === 'light' ? 'primary' : 'outline'}`}
-              onClick={() => { if (theme !== 'light') onToggleTheme() }}
-            >
-              <Sun size={15} /> Light Theme
-            </button>
-            <button
-              type="button"
-              className={`button ${theme === 'dark' ? 'primary' : 'outline'}`}
-              onClick={() => { if (theme !== 'dark') onToggleTheme() }}
-            >
-              <Moon size={15} /> Dark Theme
-            </button>
-          </div>
-        </label>
-        <label>Incomplete-task alarm
-          <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginTop: '8px' }}>
-            <input type="checkbox" checked={taskAlarmEnabled} onChange={(event) => onToggleTaskAlarm(event.target.checked)} />
-            <span>Play a sound every 24 hours while any task is incomplete.</span>
-          </div>
-        </label>
-        <label>Business name<input defaultValue="Sharma Electronics" readOnly /></label>
-        <label>Business category
-          <select defaultValue="Retail">
-            <option>Retail</option>
-            <option>Electronics</option>
-            <option>Consumer Goods</option>
-          </select>
-        </label>
-        <label>Business email<input defaultValue="operations@sharmaelectronics.in" readOnly /></label>
-        <button className="button primary" onClick={() => onNotify('Business profile saved.')}>Save changes</button>
-        <h2 style={{ marginTop: '28px' }}>Recent workspace activity</h2>
-        <p>Changes made by your account are saved and shown after you sign back in.</p>
-        <div className="activity-list">{activity.length ? activity.slice(0, 8).map((event) => <div className="activity-row" key={event.id}><span><strong>{event.description}</strong><small>{new Date(event.created_at).toLocaleString()}</small></span><Status tone={event.status === 'completed' ? 'success' : 'info'}>{event.status}</Status></div>) : <p>No workspace activity yet.</p>}</div>
+        {activeSection === 'profile' && <>
+          <h2>Account and business profile</h2>
+          <p>Keep the details used for orders, invoices, and workspace activity up to date.</p>
+          <label>Your name<input value={name} onChange={(event) => setName(event.target.value)} required minLength={2} /></label>
+          <label>Email address<input value={session.user.email} readOnly /></label>
+          <button className="button primary" onClick={() => { const cleanName = name.trim(); if (cleanName.length < 2) { onNotify('Enter a name with at least 2 characters.'); return } setName(cleanName); onSaveName(cleanName) }}>Save account name</button>
+          <button className="button outline" style={{ marginLeft: '10px' }} onClick={onSignOut}>Log out</button>
+          <h2 style={{ marginTop: '28px' }}>Business details</h2>
+          <label>Business name<input value={profileDraft.name} onChange={(event) => setProfileDraft({ ...profileDraft, name: event.target.value })} required /></label>
+          <label>Business category<select value={profileDraft.category} onChange={(event) => setProfileDraft({ ...profileDraft, category: event.target.value })}><option>Retail</option><option>Electronics</option><option>Consumer Goods</option><option>Services</option><option>Other</option></select></label>
+          <label>Business email<input type="email" value={profileDraft.email} onChange={(event) => setProfileDraft({ ...profileDraft, email: event.target.value })} required /></label>
+          <label>Phone number<input value={profileDraft.phone} onChange={(event) => setProfileDraft({ ...profileDraft, phone: event.target.value })} placeholder="+91 98765 43210" /></label>
+          <label>Business address<textarea value={profileDraft.address} onChange={(event) => setProfileDraft({ ...profileDraft, address: event.target.value })} placeholder="Street, city, state, postal code" /></label>
+          <label>Website<input value={profileDraft.website} onChange={(event) => setProfileDraft({ ...profileDraft, website: event.target.value })} placeholder="https://yourbusiness.com" /></label>
+          <label>Tax / GST ID<input value={profileDraft.taxId} onChange={(event) => setProfileDraft({ ...profileDraft, taxId: event.target.value })} /></label>
+          <button className="button primary" onClick={saveBusinessProfile} disabled={saving}>{saving ? 'Saving...' : 'Save business profile'}</button>
+          <h2 style={{ marginTop: '28px' }}>Appearance and reminders</h2>
+          <label>Theme preference<div style={{ display: 'flex', gap: '10px', marginTop: '8px' }}><button type="button" className={`button ${theme === 'light' ? 'primary' : 'outline'}`} onClick={() => { if (theme !== 'light') onToggleTheme() }}><Sun size={15} /> Light Theme</button><button type="button" className={`button ${theme === 'dark' ? 'primary' : 'outline'}`} onClick={() => { if (theme !== 'dark') onToggleTheme() }}><Moon size={15} /> Dark Theme</button></div></label>
+          <label>Incomplete-task alarm<div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginTop: '8px' }}><input type="checkbox" checked={taskAlarmEnabled} onChange={(event) => onToggleTaskAlarm(event.target.checked)} /><span>Play a sound every 24 hours while any task is incomplete.</span></div></label>
+          <h2 style={{ marginTop: '28px' }}>Recent workspace activity</h2>
+          <div className="activity-list">{activity.length ? activity.slice(0, 8).map((event) => <div className="activity-row" key={event.id}><span><strong>{event.description}</strong><small>{new Date(event.created_at).toLocaleString()}</small></span><Status tone={event.status === 'completed' ? 'success' : 'info'}>{event.status}</Status></div>) : <p>No workspace activity yet.</p>}</div>
+        </>}
+        {activeSection === 'team' && <>
+          <h2>Team members</h2><p>Add people and assign their workspace role.</p>{teamForm}<h2 style={{ marginTop: '28px' }}>Assigned people</h2><div className="activity-list">{teamMembers.length ? teamMembers.map((member) => <div className="activity-row" key={member.id}><span><strong>{member.name}</strong><small>{member.email}</small></span><Status tone="info">{member.role}</Status></div>) : <p>No team members have been added yet.</p>}</div>
+        </>}
+        {activeSection === 'roles' && <>
+          <h2>Roles and permissions</h2><p>Assign a role to each person. Permissions are shown for each role.</p>{teamForm}<h2 style={{ marginTop: '28px' }}>Permission overview</h2><div className="activity-list">{[
+            ['Owner', 'Full workspace, billing, and team access'],
+            ['Administrator', 'Manage profile, team, inventory, and operations'],
+            ['Operations', 'Create orders, tasks, and operational reports'],
+            ['Inventory', 'Manage products and stock quantities'],
+            ['Finance', 'View payments and export financial reports'],
+            ['Viewer', 'Read-only access to workspace information'],
+          ].map(([role, permission]) => <div className="activity-row" key={role}><span><strong>{role}</strong><small>{permission}</small></span><Status tone="success">Configured</Status></div>)}</div>
+        </>}
+        {activeSection === 'notifications' && <>
+          <h2>Notification preferences</h2><p>Choose which workspace updates should be delivered.</p>
+          <label><div style={{ display: 'flex', gap: '10px', alignItems: 'center' }}><input type="checkbox" checked={emailDigest} onChange={(event) => savePreference('merchantops.emailDigest', event.target.checked, setEmailDigest)} /><span>Daily email digest</span></div></label>
+          <label><div style={{ display: 'flex', gap: '10px', alignItems: 'center' }}><input type="checkbox" checked={weeklySummary} onChange={(event) => savePreference('merchantops.weeklySummary', event.target.checked, setWeeklySummary)} /><span>Weekly business summary</span></div></label>
+          <label><div style={{ display: 'flex', gap: '10px', alignItems: 'center' }}><input type="checkbox" checked={taskAlarmEnabled} onChange={(event) => onToggleTaskAlarm(event.target.checked)} /><span>24-hour incomplete-task alarm</span></div></label>
+        </>}
+        {activeSection === 'integrations' && <>
+          <h2>Integrations</h2><p>Connect the tools used by your business.</p>
+          <label>Payment provider<select defaultValue="Manual entry"><option>Manual entry</option><option>Razorpay</option><option>Stripe</option><option>PayPal</option></select></label>
+          <label>Inventory sync<select defaultValue="Manual"><option>Manual</option><option>CSV import</option><option>Shopify</option><option>WooCommerce</option></select></label>
+          <button className="button primary" onClick={() => onNotify('Integration preferences saved.')}>Save integrations</button>
+        </>}
+        {activeSection === 'ai' && <>
+          <h2>AI preferences</h2><p>Control how operational assistant actions are handled.</p>
+          <label><div style={{ display: 'flex', gap: '10px', alignItems: 'center' }}><input type="checkbox" checked={approvalRequired} onChange={(event) => savePreference('merchantops.approvalRequired', event.target.checked, setApprovalRequired)} /><span>Require approval before AI actions execute</span></div></label>
+          <label><div style={{ display: 'flex', gap: '10px', alignItems: 'center' }}><input type="checkbox" checked={dailyBriefing} onChange={(event) => savePreference('merchantops.dailyBriefing', event.target.checked, setDailyBriefing)} /><span>Include daily operational briefing</span></div></label>
+          <label>Assistant response style<select defaultValue="Concise"><option>Concise</option><option>Detailed</option><option>Action focused</option></select></label>
+          <button className="button primary" onClick={() => onNotify('AI preferences saved.')}>Save AI preferences</button>
+        </>}
+        {activeSection === 'billing' && <>
+          <h2>Billing details</h2><p>Review your plan and invoice information.</p>
+          <label>Current plan<input value="MerchantOps Business" readOnly /></label>
+          <label>Billing email<input type="email" defaultValue={profileDraft.email || session.user.email} /></label>
+          <label>Invoice format<select defaultValue="Detailed"><option>Detailed</option><option>Summary</option></select></label>
+          <button className="button primary" onClick={() => onNotify('Billing details saved.')}>Save billing details</button>
+        </>}
       </section>
     </div>
   </>
@@ -786,16 +877,17 @@ function OrderModal({ token, onClose, onCreated }: { token: string; onClose: () 
 
 function ProductModal({ token, onClose, onCreated }: { token: string; onClose: () => void; onCreated: () => void }) {
   const [name, setName] = useState('')
+  const [quantity, setQuantity] = useState('0')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const submit = async (event: React.FormEvent) => {
     event.preventDefault()
     setBusy(true); setError('')
-    try { await createProduct(token, name); onCreated() }
+    try { await createProduct(token, name, Number(quantity)); onCreated() }
     catch (requestError) { setError(requestError instanceof Error ? requestError.message : 'Unable to add product.') }
     finally { setBusy(false) }
   }
-  return <div className="modal-backdrop" onClick={onClose}><div className="modal" onClick={(event) => event.stopPropagation()}><div className="modal-header"><div><span className="eyebrow">PRODUCT TRACKING</span><h2>Add product</h2></div><button onClick={onClose}><X size={18} /></button></div><form onSubmit={submit}><label>Product name<input value={name} onChange={(event) => setName(event.target.value)} required minLength={2} /></label><p className="muted">Products added here appear as not purchased until a paid manual order uses the same product name.</p>{error && <div className="auth-error" role="alert">{error}</div>}<div className="modal-actions"><button type="button" className="button outline" onClick={onClose}>Cancel</button><button className="button primary" type="submit" disabled={busy}><Check size={15} /> {busy ? 'Saving...' : 'Add product'}</button></div></form></div></div>
+  return <div className="modal-backdrop" onClick={onClose}><div className="modal" onClick={(event) => event.stopPropagation()}><div className="modal-header"><div><span className="eyebrow">PRODUCT TRACKING</span><h2>Add product</h2></div><button onClick={onClose}><X size={18} /></button></div><form onSubmit={submit}><label>Product name<input value={name} onChange={(event) => setName(event.target.value)} required minLength={2} /></label><label>Quantity on hand<input type="number" min="0" step="1" value={quantity} onChange={(event) => setQuantity(event.target.value)} required /></label><p className="muted">The quantity is saved as the starting stock. Paid manual orders are shown separately as purchased units.</p>{error && <div className="auth-error" role="alert">{error}</div>}<div className="modal-actions"><button type="button" className="button outline" onClick={onClose}>Cancel</button><button className="button primary" type="submit" disabled={busy}><Check size={15} /> {busy ? 'Saving...' : 'Add product'}</button></div></form></div></div>
 }
 
 function TaskModal({ onClose, onCreate }: { onClose: () => void; onCreate: (task: Omit<TaskRecord, 'id' | 'createdAt' | 'status'>) => void }) {

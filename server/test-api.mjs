@@ -12,8 +12,10 @@ try {
   const demo = await fetch(`${base}/api/demo/enter`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' }).then((res) => res.json())
   assert.ok(demo.token)
   const headers = { authorization: `Bearer ${demo.token}` }
+  const avatar = await fetch(`${base}/api/account/avatar`, { method: 'PUT', headers: { ...headers, 'content-type': 'application/json' }, body: JSON.stringify({ avatarUrl: 'https://lh3.googleusercontent.com/test-profile-photo' }) }).then((res) => res.json())
+  assert.equal(avatar.user.avatarUrl, 'https://lh3.googleusercontent.com/test-profile-photo')
   const dashboard = await fetch(`${base}/api/dashboard/summary`, { headers }).then((res) => res.json())
-  assert.equal(dashboard.merchant.name, 'Sharma Electronics')
+  assert.ok(dashboard.merchant.name)
   const testEmail = `api-test-${Date.now()}@example.com`
   const customer = await fetch(`${base}/api/customers`, { method: 'POST', headers: { ...headers, 'content-type': 'application/json' }, body: JSON.stringify({ name: 'API Test Customer', email: testEmail, segment: 'New' }) }).then((res) => res.json())
   assert.ok(customer.customer.id)

@@ -10,7 +10,7 @@ async function request<T>(path: string, options: RequestInit = {}, token?: strin
   return body as T
 }
 
-export type User = { id: string; name: string; email: string }
+export type User = { id: string; name: string; email: string; avatarUrl?: string }
 export type AuthSession = { token: string; user: User; mode?: string }
 export type ActionResponse = { id: string; status: string }
 export type DashboardSummary = { revenue: number; orders: number; customers: number; averageOrderValue: number; manualOrders: number; manualRevenue: number; manualAverageOrderValue: number; manualCustomers: number; change: number }
@@ -33,6 +33,14 @@ export function login(email: string, password: string) {
 
 export function register(name: string, email: string, password: string) {
   return request<AuthSession>('/auth/register', { method: 'POST', body: JSON.stringify({ name, email, password }) })
+}
+
+export function getCurrentUser(token: string) {
+  return request<{ user: User }>('/auth/me', {}, token)
+}
+
+export function updateAccountAvatar(token: string, avatarUrl: string) {
+  return request<{ user: User }>('/account/avatar', { method: 'PUT', body: JSON.stringify({ avatarUrl }) }, token)
 }
 
 export function createRecoveryAction(token: string) {

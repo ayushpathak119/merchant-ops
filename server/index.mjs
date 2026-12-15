@@ -71,7 +71,7 @@ const parseJson = (value, fallback = {}) => { try { return value ? JSON.parse(va
 
 function migrate() {
   db.exec(`
-    CREATE TABLE IF NOT EXISTS users (id TEXT PRIMARY KEY, name TEXT NOT NULL, email TEXT UNIQUE NOT NULL, password_hash TEXT NOT NULL, created_at TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS users (id TEXT PRIMARY KEY, name TEXT NOT NULL, email TEXT UNIQUE NOT NULL, password_hash TEXT NOT NULL, avatar_url TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS merchants (id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id), name TEXT NOT NULL, category TEXT NOT NULL, demo_mode INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS products (id TEXT PRIMARY KEY, merchant_id TEXT NOT NULL REFERENCES merchants(id), name TEXT NOT NULL, category TEXT NOT NULL, price REAL NOT NULL, stock INTEGER NOT NULL, created_at TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS customers (id TEXT PRIMARY KEY, merchant_id TEXT NOT NULL REFERENCES merchants(id), name TEXT NOT NULL, email TEXT NOT NULL, segment TEXT NOT NULL, created_at TEXT NOT NULL, source TEXT NOT NULL DEFAULT 'seeded');
@@ -94,6 +94,8 @@ function migrate() {
   `)
   const customerColumns = db.prepare('PRAGMA table_info(customers)').all().map((column) => column.name)
   if (!customerColumns.includes('source')) db.exec(`ALTER TABLE customers ADD COLUMN source TEXT NOT NULL DEFAULT 'seeded'`)
+  const userColumns = db.prepare('PRAGMA table_info(users)').all().map((column) => column.name)
+  if (!userColumns.includes('avatar_url')) db.exec(`ALTER TABLE users ADD COLUMN avatar_url TEXT NOT NULL DEFAULT ''`)
   const merchantColumns = db.prepare('PRAGMA table_info(merchants)').all().map((column) => column.name)
   if (!merchantColumns.includes('email')) db.exec(`ALTER TABLE merchants ADD COLUMN email TEXT NOT NULL DEFAULT ''`)
   if (!merchantColumns.includes('phone')) db.exec(`ALTER TABLE merchants ADD COLUMN phone TEXT NOT NULL DEFAULT ''`)
@@ -107,7 +109,7 @@ function migrate() {
 function seed() {
   if (db.prepare('SELECT COUNT(*) AS count FROM users').get().count > 0) return
   const userId = randomUUID(); const merchantId = randomUUID(); const created = now()
-  db.prepare('INSERT INTO users VALUES (?, ?, ?, ?, ?)').run(userId, 'Arjun Kapoor', 'demo@merchantops.ai', bcrypt.hashSync('demo1234', 10), created)
+  db.prepare('INSERT INTO users (id, name, email, password_hash, avatar_url, created_at) VALUES (?, ?, ?, ?, ?, ?)').run(userId, 'Arjun Kapoor', 'demo@merchantops.ai', bcrypt.hashSync('demo1234', 10), '', created)
   db.prepare('INSERT INTO merchants (id, user_id, name, category, demo_mode, created_at) VALUES (?, ?, ?, ?, ?, ?)').run(merchantId, userId, 'Sharma Electronics', 'Electronics', 1, created)
   db.prepare('INSERT INTO settings VALUES (?, ?, ?, ?)').run(merchantId, 'English', 1, 1)
   const categories = ['Mobile Accessories', 'Audio', 'Smart Devices', 'Chargers', 'Wearables']
@@ -160,10 +162,20 @@ migrate(); seed()
 await persistDatabase()
 
 app.get('/api/health', (_req, res) => res.json({ status: 'ok', mode: 'demo', timestamp: now() }))
-app.post('/api/auth/register', asyncRoute(async (req, res) => { const input = z.object({ name: z.string().min(2), email: z.string().email(), password: z.string().min(8) }).parse(req.body); if (db.prepare('SELECT id FROM users WHERE email = ?').get(input.email)) return res.status(409).json({ error: 'An account with that email already exists.' }); const userId = randomUUID(); const merchantId = randomUUID(); const created = now(); db.prepare('INSERT INTO users VALUES (?, ?, ?, ?, ?)').run(userId, input.name, input.email, await bcrypt.hash(input.password, 10), created); db.prepare('INSERT INTO merchants (id, user_id, name, category, demo_mode, created_at) VALUES (?, ?, ?, ?, ?, ?)').run(merchantId, userId, `${input.name}'s business`, 'Retail', 1, created); db.prepare('INSERT INTO settings VALUES (?, ?, ?, ?)').run(merchantId, 'English', 1, 1); logActivity(merchantId, 'auth.registered', 'Merchant account created.', 'completed'); const user = { id: userId, name: input.name, email: input.email }; res.status(201).json({ user, token: tokenFor(user) }) }))
-app.post('/api/auth/login', asyncRoute(async (req, res) => { const input = z.object({ email: z.string().email(), password: z.string() }).parse(req.body); const record = db.prepare('SELECT * FROM users WHERE email = ?').get(input.email); if (!record || !(await bcrypt.compare(input.password, record.password_hash))) return res.status(401).json({ error: 'Email or password is incorrect.' }); const user = { id: record.id, name: record.name, email: record.email }; res.json({ user, token: tokenFor(user) }) }))
-app.get('/api/auth/me', auth, requireMerchant, (req, res) => res.json({ user: db.prepare('SELECT id, name, email, created_at FROM users WHERE id = ?').get(req.user.sub), merchant: req.merchant }))
-app.post('/api/demo/enter', (req, res) => { const record = db.prepare('SELECT * FROM users WHERE email = ?').get('demo@merchantops.ai'); const user = { id: record.id, name: record.name, email: record.email }; logActivity(req.body?.merchantId || db.prepare('SELECT id FROM merchants WHERE user_id = ?').get(record.id).id, 'auth.demo_entered', 'Merchant entered Demo Mode.', 'completed'); res.json({ user, token: tokenFor(user), mode: 'demo' }) })
+app.post('/api/auth/register', asyncRoute(async (req, res) => { const input = z.object({ name: z.string().min(2), email: z.string().email(), password: z.string().min(8) }).parse(req.body); if (db.prepare('SELECT id FROM users WHERE email = ?').get(input.email)) return res.status(409).json({ error: 'An account with that email already exists.' }); const userId = randomUUID(); const merchantId = randomUUID(); const created = now(); db.prepare('INSERT INTO users (id, name, email, password_hash, avatar_url, created_at) VALUES (?, ?, ?, ?, ?, ?)').run(userId, input.name, input.email, await bcrypt.hash(input.password, 10), '', created); db.prepare('INSERT INTO merchants (id, user_id, name, category, demo_mode, created_at) VALUES (?, ?, ?, ?, ?, ?)').run(merchantId, userId, `${input.name}'s business`, 'Retail', 1, created); db.prepare('INSERT INTO settings VALUES (?, ?, ?, ?)').run(merchantId, 'English', 1, 1); logActivity(merchantId, 'auth.registered', 'Merchant account created.', 'completed'); const user = { id: userId, name: input.name, email: input.email, avatarUrl: '' }; res.status(201).json({ user, token: tokenFor(user) }) }))
+app.post('/api/auth/login', asyncRoute(async (req, res) => { const input = z.object({ email: z.string().email(), password: z.string() }).parse(req.body); const record = db.prepare('SELECT * FROM users WHERE email = ?').get(input.email); if (!record || !(await bcrypt.compare(input.password, record.password_hash))) return res.status(401).json({ error: 'Email or password is incorrect.' }); const user = { id: record.id, name: record.name, email: record.email, avatarUrl: record.avatar_url }; res.json({ user, token: tokenFor(user) }) }))
+app.get('/api/auth/me', auth, requireMerchant, (req, res) => { const record = db.prepare('SELECT id, name, email, avatar_url, created_at FROM users WHERE id = ?').get(req.user.sub); res.json({ user: { id: record.id, name: record.name, email: record.email, avatarUrl: record.avatar_url }, merchant: req.merchant }) })
+app.post('/api/demo/enter', (req, res) => { const record = db.prepare('SELECT * FROM users WHERE email = ?').get('demo@merchantops.ai'); const user = { id: record.id, name: record.name, email: record.email, avatarUrl: record.avatar_url }; logActivity(req.body?.merchantId || db.prepare('SELECT id FROM merchants WHERE user_id = ?').get(record.id).id, 'auth.demo_entered', 'Merchant entered Demo Mode.', 'completed'); res.json({ user, token: tokenFor(user), mode: 'demo' }) })
+
+app.put('/api/account/avatar', auth, requireMerchant, (req, res) => {
+  const input = z.object({
+    avatarUrl: z.string().max(900000).refine((value) => value === '' || /^https?:\/\//i.test(value) || /^data:image\/(jpeg|png|webp);base64,/i.test(value), 'Use a valid image URL or uploaded image.'),
+  }).parse(req.body)
+  db.prepare('UPDATE users SET avatar_url = ? WHERE id = ?').run(input.avatarUrl, req.user.sub)
+  logActivity(req.merchant.id, 'account.avatar_updated', input.avatarUrl ? 'Profile photo updated.' : 'Profile photo removed.', 'completed')
+  const record = db.prepare('SELECT id, name, email FROM users WHERE id = ?').get(req.user.sub)
+  res.json({ user: { id: record.id, name: record.name, email: record.email, avatarUrl: input.avatarUrl } })
+})
 
 app.get('/api/business/profile', auth, requireMerchant, (req, res) => {
   const merchant = db.prepare('SELECT id, name, category, email, phone, address, website, tax_id, created_at FROM merchants WHERE id = ?').get(req.merchant.id)

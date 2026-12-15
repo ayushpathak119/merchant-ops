@@ -6,7 +6,7 @@ import {
   Sparkles, Sun, Truck, UserRound, Users, Wallet, X, ArrowDownRight, ArrowUpRight,
 } from 'lucide-react'
 import './App.css'
-import { approveAction, askAssistant, createCustomer, createOrder, createProduct, createRecoveryAction, enterDemoMode, executeAction, getActivity, getBusinessProfile, getCustomers, getDashboardSummary, getOrders, getProducts, getTeamMembers, login, register, updateBusinessProfile, createTeamMember, type ActivityEvent, type AuthSession, type DashboardSummary, type ManualOrder, type ManualProduct, type TeamMember } from './services/api'
+import { approveAction, askAssistant, createCustomer, createOrder, createProduct, createRecoveryAction, enterDemoMode, executeAction, getActivity, getBusinessProfile, getCurrentUser, getCustomers, getDashboardSummary, getOrders, getProducts, getTeamMembers, login, register, updateAccountAvatar, updateBusinessProfile, createTeamMember, type ActivityEvent, type AuthSession, type DashboardSummary, type ManualOrder, type ManualProduct, type TeamMember } from './services/api'
 import { exportInventoryCSV, exportOrdersCSV, exportPaymentsCSV } from './utils/export'
 
 type View = 'overview' | 'orders' | 'inventory' | 'customers' | 'payments' | 'ai' | 'tasks' | 'analytics' | 'reports' | 'settings'
@@ -50,6 +50,38 @@ function readStoredAlarmEnabled() {
   try { return localStorage.getItem(TASK_ALARM_STORAGE_KEY) === 'true' } catch { return false }
 }
 
+function resizeProfileImage(file: File): Promise<string> {
+  if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) return Promise.reject(new Error('Choose a JPG, PNG, or WEBP image.'))
+  if (file.size > 2 * 1024 * 1024) return Promise.reject(new Error('Profile photos must be smaller than 2 MB.'))
+  return new Promise((resolve, reject) => {
+    const image = new Image()
+    const objectUrl = URL.createObjectURL(file)
+    image.onload = () => {
+      const canvas = document.createElement('canvas')
+      const size = 256
+      canvas.width = size
+      canvas.height = size
+      const context = canvas.getContext('2d')
+      if (!context) {
+        URL.revokeObjectURL(objectUrl)
+        reject(new Error('This browser could not process the image.'))
+        return
+      }
+      const scale = Math.max(size / image.width, size / image.height)
+      const width = image.width * scale
+      const height = image.height * scale
+      context.drawImage(image, (size - width) / 2, (size - height) / 2, width, height)
+      URL.revokeObjectURL(objectUrl)
+      resolve(canvas.toDataURL('image/jpeg', 0.86))
+    }
+    image.onerror = () => {
+      URL.revokeObjectURL(objectUrl)
+      reject(new Error('The selected image could not be read.'))
+    }
+    image.src = objectUrl
+  })
+}
+
 function useCurrentTime() {
   const [now, setNow] = useState(() => new Date())
   useEffect(() => {
@@ -64,6 +96,11 @@ function timeGreeting(date: Date) {
   if (hour < 12) return 'Good morning'
   if (hour < 17) return 'Good afternoon'
   return 'Good evening'
+}
+
+function ProfilePhoto({ user, className = 'merchant-avatar' }: { user: AuthSession['user']; className?: string }) {
+  const initials = user.name.split(' ').map((part) => part[0]).join('').slice(0, 2).toUpperCase()
+  return <span className={className} title={user.name}>{initials}{user.avatarUrl && <img src={user.avatarUrl} alt={`${user.name}'s profile`} onError={(event) => { event.currentTarget.style.display = 'none' }} />}</span>
 }
 
 function LoginPage({ onAuthenticated }: { onAuthenticated: (session: AuthSession) => void }) {
@@ -143,6 +180,7 @@ function App() {
   const token = session?.token || ''
   const signIn = (nextSession: AuthSession) => { setSession(nextSession); localStorage.setItem('merchantpay.session', JSON.stringify(nextSession)) }
   const saveProfileName = (name: string) => { if (!session) return; const nextSession = { ...session, user: { ...session.user, name } }; setSession(nextSession); localStorage.setItem('merchantpay.session', JSON.stringify(nextSession)); notify('Your profile name was updated.') }
+  const saveProfilePhoto = (avatarUrl: string) => { if (!session) return; const nextSession = { ...session, user: { ...session.user, avatarUrl } }; setSession(nextSession); localStorage.setItem('merchantpay.session', JSON.stringify(nextSession)) }
   const signOut = () => { setSession(null); setSummary(null); localStorage.removeItem('merchantpay.session') }
 
   const persistTasks = (next: TaskRecord[]) => {
@@ -233,7 +271,7 @@ function App() {
   return <div className="product-shell">
     <aside className={`sidebar ${mobileNav ? 'open' : ''}`}>
       <div className="product-logo"><span className="logo-mark"><Boxes size={16} /></span><span>MerchantPay <b>Business</b></span></div>
-      <div className="merchant-switcher"><span className="merchant-avatar">{session.user.name.split(' ').map((part) => part[0]).join('').slice(0, 2).toUpperCase()}</span><span><strong>{session.user.name}</strong><small>{session.user.email}{session.mode === 'demo' ? ' | Demo mode' : ''}</small></span><ChevronDown size={14} /></div>
+      <div className="merchant-switcher"><ProfilePhoto user={session.user} /><span><strong>{session.user.name}</strong><small>{session.user.email}{session.mode === 'demo' ? ' | Demo mode' : ''}</small></span><ChevronDown size={14} /></div>
       {navGroups.map((group) => <div className="nav-group" key={group.label}><p>{group.label}</p>{group.items.map(({ label, icon: NavIcon, view: target, badge }) => <button key={target} className={`nav-link ${view === target ? 'active' : ''}`} onClick={() => navigate(target)}><NavIcon size={17} /><span>{label}</span>{badge && <em>{badge}</em>}</button>)}</div>)}
       <div className="sidebar-bottom"><button className={`nav-link ${view === 'settings' ? 'active' : ''}`} onClick={() => navigate('settings')}><Settings size={17} /><span>Settings</span></button><button className="nav-link" onClick={() => notify('Help center is opening soon.')}><CircleHelp size={17} /><span>Help center</span></button><div className="profile-row"><span className="profile-avatar">{session.user.name.split(' ').map((part) => part[0]).join('').slice(0, 2).toUpperCase()}</span><span><strong>{session.user.name}</strong><small>{session.mode === 'demo' ? 'Demo account' : 'Administrator'}</small></span><button className="logout-button" onClick={signOut} aria-label="Sign out" title="Sign out"><span>Log out</span></button></div></div>
     </aside>
@@ -247,7 +285,7 @@ function App() {
           <button className="top-icon" onClick={toggleTheme} aria-label={`Switch to ${theme === 'light' ? 'dark' : 'light'} mode`} title={`Switch to ${theme === 'light' ? 'dark' : 'light'} mode`}>{theme === 'light' ? <Moon size={18} /> : <Sun size={18} />}</button>
           <button className="top-icon" onClick={() => notify('You have 3 operational alerts.')}><Bell size={18} /><i /></button>
           <button className="top-icon" onClick={() => notify('Help center is opening soon.')}><CircleHelp size={18} /></button>
-          <span className="top-profile" title={session.user.name}>{session.user.name.split(' ').map((part) => part[0]).join('').slice(0, 2).toUpperCase()}</span>
+          <ProfilePhoto user={session.user} className="top-profile" />
         </div>
       </header>
       <div className="content-area">
@@ -260,7 +298,7 @@ function App() {
         {view === 'tasks' && <TasksPage tasks={tasks} onCreate={() => setShowTaskModal(true)} onToggleComplete={toggleTaskComplete} onNotify={notify} />}
         {view === 'analytics' && <AnalyticsPage token={token} />}
         {view === 'reports' && <ReportsPage onNotify={notify} />}
-        {view === 'settings' && <SettingsPage token={token} theme={theme} session={session} taskAlarmEnabled={taskAlarmEnabled} onToggleTaskAlarm={setTaskAlarm} onToggleTheme={toggleTheme} onNotify={notify} onSaveName={saveProfileName} onSignOut={signOut} />}
+        {view === 'settings' && <SettingsPage token={token} theme={theme} session={session} taskAlarmEnabled={taskAlarmEnabled} onToggleTaskAlarm={setTaskAlarm} onToggleTheme={toggleTheme} onNotify={notify} onSaveName={saveProfileName} onAvatarUpdated={saveProfilePhoto} onSignOut={signOut} />}
         <AppFooter />
       </div>
     </main>
@@ -668,10 +706,13 @@ function ReportsPage({ onNotify }: { onNotify: (message: string) => void }) {
   </>
 }
 
-function SettingsPage({ token, theme, session, taskAlarmEnabled, onToggleTaskAlarm, onToggleTheme, onNotify, onSaveName, onSignOut }: { token: string; theme: 'light' | 'dark'; session: AuthSession; taskAlarmEnabled: boolean; onToggleTaskAlarm: (enabled: boolean) => void; onToggleTheme: () => void; onNotify: (message: string) => void; onSaveName: (name: string) => void; onSignOut: () => void }) {
+function SettingsPage({ token, theme, session, taskAlarmEnabled, onToggleTaskAlarm, onToggleTheme, onNotify, onSaveName, onAvatarUpdated, onSignOut }: { token: string; theme: 'light' | 'dark'; session: AuthSession; taskAlarmEnabled: boolean; onToggleTaskAlarm: (enabled: boolean) => void; onToggleTheme: () => void; onNotify: (message: string) => void; onSaveName: (name: string) => void; onAvatarUpdated: (avatarUrl: string) => void; onSignOut: () => void }) {
   type SettingsSection = 'profile' | 'team' | 'roles' | 'notifications' | 'integrations' | 'ai' | 'billing'
   const [activeSection, setActiveSection] = useState<SettingsSection>('profile')
   const [name, setName] = useState(session.user.name)
+  const [avatarUrl, setAvatarUrl] = useState(session.user.avatarUrl || '')
+  const [googlePhotoUrl, setGooglePhotoUrl] = useState('')
+  const [photoBusy, setPhotoBusy] = useState(false)
   const [activity, setActivity] = useState<ActivityEvent[]>([])
   const [profileDraft, setProfileDraft] = useState({ name: '', category: 'Retail', email: '', phone: '', address: '', website: '', taxId: '' })
   const [teamMembers, setTeamMembers] = useState<TeamMember[]>([])
@@ -686,8 +727,8 @@ function SettingsPage({ token, theme, session, taskAlarmEnabled, onToggleTaskAla
 
   useEffect(() => {
     let active = true
-    Promise.all([getActivity(token), getBusinessProfile(token), getTeamMembers(token)])
-      .then(([activityResult, profileResult, teamResult]) => {
+    Promise.all([getActivity(token), getBusinessProfile(token), getTeamMembers(token), getCurrentUser(token)])
+      .then(([activityResult, profileResult, teamResult, currentUserResult]) => {
         if (!active) return
         setActivity(activityResult.activity)
         setProfileDraft({
@@ -700,10 +741,47 @@ function SettingsPage({ token, theme, session, taskAlarmEnabled, onToggleTaskAla
           taxId: profileResult.profile.tax_id,
         })
         setTeamMembers(teamResult.members)
+        setAvatarUrl(currentUserResult.user.avatarUrl || '')
+        onAvatarUpdated(currentUserResult.user.avatarUrl || '')
       })
       .catch(() => { if (active) onNotify('Could not load all workspace settings.') })
     return () => { active = false }
   }, [token])
+
+  const saveAvatar = async (nextAvatarUrl: string) => {
+    setPhotoBusy(true)
+    try {
+      const result = await updateAccountAvatar(token, nextAvatarUrl)
+      setAvatarUrl(result.user.avatarUrl || '')
+      onAvatarUpdated(result.user.avatarUrl || '')
+      onNotify(nextAvatarUrl ? 'Profile photo updated.' : 'Profile photo removed.')
+    } catch (error) {
+      onNotify(error instanceof Error ? error.message : 'Could not update profile photo.')
+    } finally {
+      setPhotoBusy(false)
+    }
+  }
+
+  const handlePhotoUpload = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0]
+    if (!file) return
+    try {
+      await saveAvatar(await resizeProfileImage(file))
+    } catch (error) {
+      onNotify(error instanceof Error ? error.message : 'Could not read profile photo.')
+    }
+    event.target.value = ''
+  }
+
+  const useGooglePhoto = () => {
+    try {
+      const url = new URL(googlePhotoUrl.trim())
+      if (url.protocol !== 'https:') throw new Error()
+      void saveAvatar(url.toString())
+    } catch {
+      onNotify('Enter a valid HTTPS Google profile photo URL.')
+    }
+  }
 
   const saveBusinessProfile = async () => {
     if (!profileDraft.name.trim() || !profileDraft.email.trim()) {
@@ -770,6 +848,21 @@ function SettingsPage({ token, theme, session, taskAlarmEnabled, onToggleTaskAla
         {activeSection === 'profile' && <>
           <h2>Account and business profile</h2>
           <p>Keep the details used for orders, invoices, and workspace activity up to date.</p>
+          <div className="profile-photo-editor">
+            <ProfilePhoto user={{ ...session.user, avatarUrl }} className="profile-photo-preview" />
+            <div>
+              <strong>Profile photo</strong>
+              <p>Upload a JPG, PNG, or WEBP image. It is resized to 256 × 256 and saved with your account.</p>
+              <label className="button outline profile-upload-button">
+                <input type="file" accept="image/jpeg,image/png,image/webp" onChange={handlePhotoUpload} disabled={photoBusy} />
+                {photoBusy ? 'Saving...' : 'Upload profile photo'}
+              </label>
+              {avatarUrl && <button type="button" className="button outline" onClick={() => void saveAvatar('')} disabled={photoBusy}>Remove photo</button>}
+            </div>
+          </div>
+          <label>Google profile photo URL<input type="url" value={googlePhotoUrl} onChange={(event) => setGooglePhotoUrl(event.target.value)} placeholder="https://lh3.googleusercontent.com/..." /></label>
+          <p className="muted">Paste the photo URL from your Google account. Automatic import requires Google sign-in/OAuth.</p>
+          <button type="button" className="button outline" onClick={useGooglePhoto} disabled={photoBusy || !googlePhotoUrl.trim()}>Use Google photo</button>
           <label>Your name<input value={name} onChange={(event) => setName(event.target.value)} required minLength={2} /></label>
           <label>Email address<input value={session.user.email} readOnly /></label>
           <button className="button primary" onClick={() => { const cleanName = name.trim(); if (cleanName.length < 2) { onNotify('Enter a name with at least 2 characters.'); return } setName(cleanName); onSaveName(cleanName) }}>Save account name</button>
